@@ -345,9 +345,11 @@ bool ConfigManager::Load() {
     ExtractJsonFloat(content, "trailWidth", config_.trailWidth);
     ExtractJsonFloat(content, "trailDurationMs", config_.trailDurationMs);
     ExtractJsonFloat(content, "trailOpacity", config_.trailOpacity);
+    ExtractJsonBool(content, "speedColors", config_.speedColors);
     ExtractJsonFloat(content, "arrowOpacity", config_.arrowOpacity);
     ExtractJsonFloat(content, "morphStartSpeed", config_.morphStartSpeed);
     ExtractJsonFloat(content, "morphFullSpeed", config_.morphFullSpeed);
+    ExtractJsonBool(content, "slashEffect", config_.slashEffect);
     ExtractJsonFloat(content, "morphInMs", config_.morphInMs);
     ExtractJsonFloat(content, "morphOutMs", config_.morphOutMs);
     ExtractJsonBool(content, "hideSystemArrow", config_.hideSystemArrow);
@@ -357,6 +359,7 @@ bool ConfigManager::Load() {
     ExtractJsonBool(content, "physicsMotionBlur", config_.physicsMotionBlur);
     ExtractJsonBool(content, "hideTrayIcon", config_.hideTrayIcon);
     ExtractJsonFloat(content, "glowStrength", config_.glowStrength);
+    ExtractJsonBool(content, "sparkParticles", config_.sparkParticles);
     ExtractJsonFloat(content, "autoHideDelaySec", config_.autoHideDelaySec);
     ExtractJsonInt(content, "maxTrailNodes", config_.maxTrailNodes);
     ExtractJsonString(content, "customColor", config_.customColorHex);
@@ -413,9 +416,11 @@ bool ConfigManager::Save() const {
     ofs << "  \"trailWidth\": " << config_.trailWidth << ",\n";
     ofs << "  \"trailDurationMs\": " << config_.trailDurationMs << ",\n";
     ofs << "  \"trailOpacity\": " << config_.trailOpacity << ",\n";
+    ofs << "  \"speedColors\": " << (config_.speedColors ? "true" : "false") << ",\n";
     ofs << "  \"arrowOpacity\": " << config_.arrowOpacity << ",\n";
     ofs << "  \"morphStartSpeed\": " << config_.morphStartSpeed << ",\n";
     ofs << "  \"morphFullSpeed\": " << config_.morphFullSpeed << ",\n";
+    ofs << "  \"slashEffect\": " << (config_.slashEffect ? "true" : "false") << ",\n";
     ofs << "  \"morphInMs\": " << config_.morphInMs << ",\n";
     ofs << "  \"morphOutMs\": " << config_.morphOutMs << ",\n";
     ofs << "  \"hideSystemArrow\": " << (config_.hideSystemArrow ? "true" : "false") << ",\n";
@@ -425,6 +430,7 @@ bool ConfigManager::Save() const {
     ofs << "  \"physicsMotionBlur\": " << (config_.physicsMotionBlur ? "true" : "false") << ",\n";
     ofs << "  \"hideTrayIcon\": " << (config_.hideTrayIcon ? "true" : "false") << ",\n";
     ofs << "  \"glowStrength\": " << config_.glowStrength << ",\n";
+    ofs << "  \"sparkParticles\": " << (config_.sparkParticles ? "true" : "false") << ",\n";
     ofs << "  \"autoHideDelaySec\": " << config_.autoHideDelaySec << ",\n";
     ofs << "  \"maxTrailNodes\": " << config_.maxTrailNodes << ",\n";
     ofs << "  \"customColor\": \"" << config_.customColorHex << "\",\n";

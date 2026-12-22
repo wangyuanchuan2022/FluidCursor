@@ -66,6 +66,8 @@ void MotionEngine::Reset(float x, float y, double nowSec, float dpiScale, Cursor
     (void)dpiScale;
     speedWindow_.clear();
     pathPoints_.clear();
+    sparks_.clear();
+    emissionCarry_ = 0.0f;
     headX_ = x;
     headY_ = y;
     prevFrameX_ = x;
@@ -288,6 +290,60 @@ void MotionEngine::BuildSmoothTrail(
     }
 }
 
+void MotionEngine::UpdateSparks(double nowSec, float dt, const AppConfig& cfg, MotionSnapshot& snap) {
+    if (!cfg.sparkParticles) {
+        sparks_.clear();
+        emissionCarry_ = 0.0f;
+        return;
+    }
+    std::erase_if(sparks_, [nowSec](const Spark& p) { return nowSec - p.birth >= p.lifetime; });
+
+    const float dx = headX_ - prevFrameX_;
+    const float dy = headY_ - prevFrameY_;
+    const float dist = std::hypot(dx, dy);
+    const float heat = SmoothStep(cfg.morphFullSpeed, 1.90f * cfg.morphFullSpeed, smoothSpeedDip_);
+    if (heat > 0.0f && dist > 0.5f && !snap.trail.empty()) {
+        const float ux = dx / dist, uy = dy / dist;
+        auto random01 = [this]() { return std::generate_canonical<float, 24>(sparkRng_); };
+        // Accumulate emissions per second. Distribute births along this frame's
+        // displacement so a 60 Hz swipe doesn't leave clumps at the sample points.
+        const float budget = heat * 144.0f * dt;
+        emissionCarry_ += budget;
+        while (emissionCarry_ >= 1.0f) {
+            emissionCarry_ -= 1.0f;
+            if (sparks_.size() >= kMaxSparks) continue;
+            float lag = std::clamp(emissionCarry_ / budget, 0.0f, 1.0f);
+            float back = (150.0f + 360.0f * random01()) * snap.dpiScale;
+            float side = (100.0f + 360.0f * random01()) * snap.dpiScale;
+            if (random01() < 0.5f) side = -side;
+            sparks_.push_back({
+                headX_ - dx * lag, headY_ - dy * lag,
+                -ux * back - uy * side, -uy * back + ux * side,
+                nowSec - dt * lag, 0.12f + 0.14f * random01(),
+                (0.55f + 0.65f * random01()) * snap.dpiScale,
+                (0.72f + 0.28f * random01()) * std::sqrt(heat)
+            });
+        }
+    } else {
+        emissionCarry_ = 0.0f;
+    }
+
+    // Exact solution of dv/dt = -drag * v. Wall-clock age handles dropped frames.
+    constexpr float drag = 7.5f;
+    snap.sparks.reserve(sparks_.size());
+    for (const auto& p : sparks_) {
+        const float age = static_cast<float>(nowSec - p.birth);
+        const float damp = std::exp(-drag * age);
+        const float travel = (1.0f - damp) / drag;
+        const float fade = 1.0f - SmoothStep(0.0f, p.lifetime, age);
+        snap.sparks.push_back({
+            p.x + p.vx * travel, p.y + p.vy * travel,
+            p.vx * damp * 0.007f, p.vy * damp * 0.007f,
+            p.radius * (0.5f + 0.5f * fade), p.brightness * fade
+        });
+    }
+}
+
 MotionSnapshot MotionEngine::Step(
     double nowSec,
     float dpiScale,
@@ -303,14 +359,14 @@ MotionSnapshot MotionEngine::Step(
         return snap;
     }
 
-    float dt = static_cast<float>(std::clamp(nowSec - lastStepSec_, 0.0005, 0.05));
+    // Do not spend the previous idle wait on the first frame of a new movement.
+    const bool starting = morph_ == 0.0f && lastMoveSec_ > lastStepSec_;
+    float dt = static_cast<float>(std::clamp(nowSec - lastStepSec_, 0.0005, starting ? 1.0 / 60.0 : 0.05));
     lastStepSec_ = nowSec;
 
     // Physical per-frame displacement (for motion-blur trail mode)
     float frameDispPx = std::hypot(headX_ - prevFrameX_, headY_ - prevFrameY_);
     float frameDispDip = frameDispPx / std::max(dpiScale, 0.5f);
-    prevFrameX_ = headX_;
-    prevFrameY_ = headY_;
 
     float dispTau = (frameDispDip > smoothFrameDispDip_) ? 0.009f : 0.024f;
     smoothFrameDispDip_ += (frameDispDip - smoothFrameDispDip_) * (1.0f - std::exp(-dt / dispTau));
@@ -465,11 +521,7 @@ MotionSnapshot MotionEngine::Step(
 
     // 5. Cross-shape smooth SDF morph state machine (all 11 unified shapes!)
     if (targetShape != currShape_) {
-        if (morph_ >= 0.78f) {
-            prevShape_ = targetShape;
-            currShape_ = targetShape;
-            shapeBlendRaw_ = 1.0f;
-        } else if (targetShape == prevShape_ && shapeBlendRaw_ < 0.99f) {
+        if (targetShape == prevShape_ && shapeBlendRaw_ < 1.0f) {
             std::swap(prevShape_, currShape_);
             shapeBlendRaw_ = 1.0f - shapeBlendRaw_;
         } else {
@@ -480,15 +532,15 @@ MotionSnapshot MotionEngine::Step(
     }
 
     if (shapeBlendRaw_ < 1.0f) {
-        shapeBlendRaw_ = std::min(1.0f, shapeBlendRaw_ + dt / kShapeTransitionSec);
+        shapeBlendRaw_ = std::min(1.0f, shapeBlendRaw_ + std::min(dt, 1.0f / 30.0f) / kShapeTransitionSec);
         if (shapeBlendRaw_ >= 0.999f) {
             shapeBlendRaw_ = 1.0f;
             prevShape_ = currShape_;
         }
     }
 
-    float invT = 1.0f - shapeBlendRaw_;
-    float shapeEased = 1.0f - invT * invT * invT;
+    // Symmetric easing keeps the same shape when a text boundary reverses the transition.
+    float shapeEased = SmoothStep(0.0f, 1.0f, shapeBlendRaw_);
     float shapeBreathScale = 1.0f + 0.055f * std::sin(shapeEased * kPi) * (1.0f - morph_);
 
     // 6. Rock-solid aiming orientation + CW/CCW winding-aware bloom recovery
@@ -561,6 +613,9 @@ MotionSnapshot MotionEngine::Step(
 
     // 9. Build smooth ribbon trail
     BuildSmoothTrail(nowSec, dt, dpiScale, cfg, trailVis_, maxPhysTrailLenPx, snap.trail);
+    UpdateSparks(nowSec, dt, cfg, snap);
+    prevFrameX_ = headX_;
+    prevFrameY_ = headY_;
 
     // 10. Compute tight AABB + trail-only AABB + Oriented Bounding Box (OBB)
     const float cursorPad = (cfg.arrowSize * 1.75f + cfg.trailWidth + 20.0f) * dpiScale;
@@ -640,11 +695,25 @@ MotionSnapshot MotionEngine::Step(
         }
     }
 
+    // Sparks have their own instanced quads. Expand only monitor culling and
+    // scissor bounds, leaving the expensive trail shader's OBB unchanged.
+    for (const auto& s : snap.sparks) {
+        const float pad = std::hypot(s.dx, s.dy) + 4.0f * s.radius + 2.0f;
+        minX = std::min(minX, s.x - pad);
+        minY = std::min(minY, s.y - pad);
+        maxX = std::max(maxX, s.x + pad);
+        maxY = std::max(maxY, s.y + pad);
+    }
+
     snap.headX = headX_;
     snap.headY = headY_;
     snap.morph = morph_;
     snap.arrowAngle = renderAngle_;
     snap.speedDip = smoothSpeedDip_;
+    if (cfg.slashEffect && snap.trail.size() >= 2) {
+        snap.slash = SmoothStep(cfg.morphFullSpeed * 0.85f, cfg.morphFullSpeed * 1.65f, smoothSpeedDip_)
+                   * SmoothStep(0.12f, 0.70f, morph_);
+    }
     snap.clickScale = clickScale_ * shapeBreathScale;
     snap.clickPulse = clickPulse;
     snap.clickX = clickPulseX_;
@@ -677,6 +746,7 @@ MotionSnapshot MotionEngine::Step(
                   (morph_ == 0.0f) &&
                   (trailVis_ == 0.0f) &&
                   trailEmpty &&
+                  snap.sparks.empty() &&
                   shapeSettled &&
                   spinSettled &&
                   fadeSettled &&

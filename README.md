@@ -70,19 +70,22 @@ A lightweight, GPU-accelerated Windows desktop cursor overlay built with native 
 | `arrowSize` | `22.0` | 静止指针逻辑尺寸（DIP，自动按各屏幕 DPI 缩放） |
 | `trailWidth` | `10.5` | 拖尾头部直径（DIP） |
 | `trailDurationMs` | `175.0` | 拖尾存留时长（毫秒；在物理运动模糊模式下作为快门曝光倍率基准） |
-| `trailOpacity` | `0.42` | 拖尾峰值不透明度（`0.05` ~ `1.0`） |
+| `trailOpacity` | `0.42` | 拖尾基础不透明度（`0.05` ~ `1.0`） |
+| `speedColors` | `true` | 速度分级配色。超过起始速度后拖尾逐渐变亮、变实，高速时接近带主题色的白光。 |
 | `arrowOpacity` | `0.94` | 静止指针不透明度（`0.20` ~ `1.0`） |
 | `morphStartSpeed` | `240.0` | 开始变形融入拖尾的速度阈值（逻辑 px/s，低于此值零尾迹） |
 | `morphFullSpeed` | `1050.0` | 完全融进拖尾的速度阈值（逻辑 px/s） |
+| `slashEffect` | `true` | 空间斩击。高速时沿拖尾亮起细锐刀光，火花头沿运动方向拉长，减速时渐隐。 |
 | `morphInMs` | `60.0` | 加速融入拖尾的过渡时间（毫秒） |
 | `morphOutMs` | `120.0` | 停下恢复指针的过渡时间（毫秒） |
 | `hideSystemArrow` | `true` | 是否接管并隐藏系统原生指针实现融合变形 |
-| `pauseInFullscreen` | `true` | 全屏游戏/视频自动暂停 |
+| `pauseInFullscreen` | `true` | 全屏游戏和独立播放器自动暂停。Chrome、Edge、Firefox 等常见浏览器的网页全屏继续显示流动指针，播放器主动隐藏指针时仍跟随隐藏。未识别的浏览器可关闭此项。 |
 | `clickPulse` | `true` | 点击时微缩按压与柔和光环反馈 |
 | `directionalRecovery` | `true` | 根据轨迹顺/逆时针弧线方向启用惯性回正与非对称展翼动效 |
 | `physicsMotionBlur` | `false` | 启用物理运动模糊模式（直接按上一帧到当前帧位移长度与帧间隔计算拖尾） |
 | `hideTrayIcon` | `false` | 隐藏系统托盘图标（可按 `Ctrl + Alt + S` 或再次运行 `FluidCursor.exe` 唤出设置） |
 | `glowStrength` | `0.18` | 柔光外晕强度（`0.0` ~ `1.0`） |
+| `sparkParticles` | `true` | 火花粒子。高速移动时向后抛出火花，受阻力减速并在约 0.12 至 0.26 秒内消散，最多同时显示 32 颗。 |
 | `autoHideDelaySec` | `0.0` | 静止自动隐藏延迟（秒，`0` 为关闭，如 `3.0` 表示无操作 3 秒平滑渐隐） |
 | `maxTrailNodes` | `48` | 轨迹样条节点上限（`12` ~ `128`，调高可消除快甩弧线段落感，低配核显可调低降负载） |
 | `customColor` | `"#DCE4F0"` | 自定义模式（`preset: "custom"`）指针主体 HEX 颜色 |

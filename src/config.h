@@ -56,11 +56,13 @@ struct AppConfig {
     float trailWidth = 10.5f;       // Trail head diameter in DIPs
     float trailDurationMs = 175.0f; // Trail lifetime in milliseconds (or shutter scale in physics mode)
     float trailOpacity = 0.42f;     // Peak trail opacity [0.05..1.0]
+    bool speedColors = true;  // Brighten and densify the trail as speed rises
     float arrowOpacity = 0.94f;     // Rest cursor opacity [0.2..1.0]
 
     // Velocity-driven morph tuning (logical DIPs/sec)
     float morphStartSpeed = 240.0f; // Below this: crisp cursor with zero trail
     float morphFullSpeed = 1050.0f; // Above this: fully morphed into fluid trail
+    bool slashEffect = true;  // Fine blade core and directional flare during fast swipes
     float morphInMs = 60.0f;        // Fluid centroid melt into trail on swipe
     float morphOutMs = 120.0f;      // Smooth, natural bloom back on stop
 
@@ -72,6 +74,7 @@ struct AppConfig {
     bool physicsMotionBlur = false;   // Frame-displacement motion blur trail mode
     bool hideTrayIcon = false;        // Hide taskbar tray icon (reopen settings via Ctrl+Alt+S or re-launching exe)
     float glowStrength = 0.18f;
+    bool sparkParticles = true;  // Emit short-lived sparks behind fast pointer movement
     float autoHideDelaySec = 0.0f;    // 0 = disabled; >0 = smoothly fade out cursor after N idle seconds
     int maxTrailNodes = 48;           // 12..128 spline nodes (higher = zero segmentation on fast wide arcs)
 

@@ -3,6 +3,7 @@
 #include "config.h"
 #include "cursor_guard.h"
 #include <deque>
+#include <random>
 #include <vector>
 #include <cstdint>
 
@@ -13,6 +14,12 @@ struct TrailNode {
     float y = 0.0f;       // Virtual screen physical pixel Y
     float radius = 0.0f;  // Physical pixel radius at this node
     float alpha = 0.0f;   // Normalized intensity [0..1]
+};
+
+struct SparkStreak {
+    float x, y;       // Center in virtual-screen pixels
+    float dx, dy;     // Half-length along the current velocity
+    float radius, alpha;
 };
 
 struct MotionSnapshot {
@@ -26,6 +33,7 @@ struct MotionSnapshot {
     float morph = 0.0f;
     float arrowAngle = -2.02458f; // Radians; rest angle ~ -116 deg (upper-left)
     float speedDip = 0.0f;        // Smoothed speed in DIPs/sec
+    float slash = 0.0f;           // High-speed blade intensity [0..1]
     float clickScale = 1.0f;      // Combined click spring + subtle shape-switch breath scale
     float clickPulse = 0.0f;      // 0..1 expanding click ripple progress (0 = none)
     float clickX = 0.0f;
@@ -40,6 +48,7 @@ struct MotionSnapshot {
 
     // Resampled smooth centripetal Catmull-Rom ribbon nodes (index 0 = head, back = tail)
     std::vector<TrailNode> trail;
+    std::vector<SparkStreak> sparks;
 
     // Axis-aligned bounding box covering cursor + trail + glow (used for monitor culling & scissor)
     float minX = 0.0f;
@@ -67,6 +76,7 @@ struct MotionSnapshot {
 class MotionEngine {
 public:
     static constexpr size_t kMaxShaderTrailPoints = 128;
+    static constexpr size_t kMaxSparks = 32;
     // Standard upper-left pointer orientation (-116 deg in screen Y-down coords)
     static constexpr float kRestAngleRad = -2.0245819f;
 
@@ -116,6 +126,16 @@ private:
 
     std::deque<RawSample> speedWindow_;
     std::deque<ControlPoint> pathPoints_;
+
+    struct Spark {
+        float x, y, vx, vy; // Initial position and velocity in physical pixels
+        double birth;
+        float lifetime, radius, brightness;
+    };
+    void UpdateSparks(double nowSec, float dt, const AppConfig& cfg, MotionSnapshot& snap);
+    std::minstd_rand sparkRng_{2026};
+    std::vector<Spark> sparks_;
+    float emissionCarry_ = 0.0f;
 
     bool initialized_ = false;
     double lastStepSec_ = 0.0;

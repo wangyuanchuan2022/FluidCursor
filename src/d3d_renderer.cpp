@@ -270,6 +270,10 @@ std::vector<MonitorWindowDesc> D3DRenderer::CreateOverlayWindows(HINSTANCE hInst
         // overlay as a fullscreen app (prevents blocking auto-hide taskbar & notifications!).
         SetPropW(hwnd, L"NonRudeHWND", reinterpret_cast<HANDLE>(TRUE));
 
+        // Taskbar thumbnail Peek can fade even a topmost window without changing its Z-order.
+        const BOOL excludeFromPeek = TRUE;
+        DwmSetWindowAttribute(hwnd, DWMWA_EXCLUDED_FROM_PEEK, &excludeFromPeek, sizeof(excludeFromPeek));
+
         // Required for WS_EX_LAYERED windows so DWM composites the DirectComposition visual at full alpha
         SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -694,7 +698,11 @@ void D3DRenderer::FillConstantBuffer(
     cb.variantParams[0] = static_cast<float>(static_cast<int>(cfg.cursorStyle));
     cb.variantParams[1] = static_cast<float>(static_cast<int>(cfg.trailStyle));
     cb.variantParams[2] = snap.timeSec;
-    cb.variantParams[3] = 0.0f;
+    // Continue warming past full morph. Use logical speed so DPI and shutter
+    // duration don't change the palette, even after the shape has saturated.
+    const float range = std::max(1.0f, cfg.morphFullSpeed - cfg.morphStartSpeed);
+    const float t = std::clamp((snap.speedDip - cfg.morphStartSpeed) / (2.0f * range), 0.0f, 1.0f);
+    cb.variantParams[3] = cfg.speedColors ? t * t * (3.0f - 2.0f * t) : 0.0f;
 
     cb.arrowFillColor[0] = theme.arrowFill.r;
     cb.arrowFillColor[1] = theme.arrowFill.g;
@@ -721,12 +729,37 @@ void D3DRenderer::FillConstantBuffer(
     cb.trailEdgeColor[2] = theme.trailEdge.b;
     cb.trailEdgeColor[3] = theme.trailEdge.a;
 
+    // Use the spline tangent rather than the cursor's lagging recovery angle.
+    if (cfg.slashEffect && snap.slash > 0.0f && nodeCount >= 2) {
+        const float dx = snap.trail[0].x - snap.trail[1].x;
+        const float dy = snap.trail[0].y - snap.trail[1].y;
+        const float len = std::hypot(dx, dy);
+        if (len > 0.001f) {
+            cb.slashParams[0] = dx / len;
+            cb.slashParams[1] = dy / len;
+            cb.slashParams[2] = snap.slash;
+        }
+    }
+
     for (size_t i = 0; i < nodeCount; ++i) {
         cb.trailNodes[i][0] = snap.trail[i].x - originX;
         cb.trailNodes[i][1] = snap.trail[i].y - originY;
         cb.trailNodes[i][2] = snap.trail[i].radius;
         cb.trailNodes[i][3] = snap.trail[i].alpha;
     }
+    for (size_t i = 0; i < snap.sparks.size() && i < MotionEngine::kMaxSparks; ++i) {
+        const auto& spark = snap.sparks[i];
+        cb.sparkSegments[i][0] = spark.x - originX;
+        cb.sparkSegments[i][1] = spark.y - originY;
+        cb.sparkSegments[i][2] = spark.dx;
+        cb.sparkSegments[i][3] = spark.dy;
+        cb.sparkStyles[i][0] = spark.radius;
+        cb.sparkStyles[i][1] = spark.alpha;
+    }
+}
+
+static UINT InstanceCount(const MotionSnapshot& snap) {
+    return 1u + static_cast<UINT>(std::min(snap.sparks.size(), MotionEngine::kMaxSparks));
 }
 
 bool D3DRenderer::RenderFrame(
@@ -744,7 +777,7 @@ bool D3DRenderer::RenderFrame(
 
     const bool hasAnything = visible &&
                              (snap.masterOpacity > 0.002f) &&
-                             (showArrow || !snap.trail.empty() || snap.clickPulse > 0.001f);
+                             (showArrow || !snap.trail.empty() || !snap.sparks.empty() || snap.clickPulse > 0.001f);
 
     for (auto& m : monitors_) {
         const LONG widthL = m.bounds.right - m.bounds.left;
@@ -817,7 +850,7 @@ bool D3DRenderer::RenderFrame(
             context_->RSSetState(rastState_.Get());
             context_->IASetInputLayout(nullptr);
             context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-            context_->Draw(4, 0);
+            context_->DrawInstanced(4, InstanceCount(snap), 0, 0);
         }
 
         // 3. Present clean full frame via FLIP_DISCARD (non-blocking)
@@ -949,6 +982,7 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
             MotionSnapshot snap{};
             snap.dpiScale = dpi;
             snap.timeSec = 1.85f;
+            snap.speedDip = m * (2.0f * cfg.morphFullSpeed - cfg.morphStartSpeed);
             snap.headX = cx;
             snap.headY = cy;
             snap.morph = m;
@@ -963,6 +997,7 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
             while (delta > 3.14159265f) delta -= 6.2831853f;
             while (delta < -3.14159265f) delta += 6.2831853f;
             snap.arrowAngle = MotionEngine::kRestAngleRad + delta * orientBlend;
+            snap.slash = (c == 3) ? 1.0f : (c == 2 ? 0.42f : 0.0f);
 
             if (m > 0.05f) {
                 const float trailLen = (c == 1) ? 75.0f : (c == 2 ? 150.0f : 210.0f);
@@ -979,6 +1014,18 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
                     float vis = std::clamp(m * 1.4f, 0.0f, 1.0f);
                     float alp = (i == 0) ? vis : vis * std::pow(u, 1.25f);
                     snap.trail.push_back({ px, py, rad, alp });
+                }
+                // Replay the preview spline through the live emitter at high speed.
+                if (c == cols - 1 && cfg.sparkParticles) {
+                    MotionEngine emitter;
+                    emitter.Reset(snap.trail.back().x, snap.trail.back().y, 0.0, dpi);
+                    double t = 0.0;
+                    for (int j = N - 2; j >= 0; --j) {
+                        const auto& point = snap.trail[j];
+                        t += 0.090 / (N - 1);
+                        emitter.PushSample(point.x, point.y, t);
+                        snap.sparks = emitter.Step(t, dpi, cfg, true).sparks;
+                    }
                 }
             }
 
@@ -1011,7 +1058,7 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
             context_->RSSetState(rastState_.Get());
             context_->IASetInputLayout(nullptr);
             context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-            context_->Draw(4, 0);
+            context_->DrawInstanced(4, InstanceCount(snap), 0, 0);
         }
     }
 
@@ -1052,11 +1099,11 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
 bool D3DRenderer::RenderShapesShowcase(const std::wstring& outPngPath, const AppConfig& baseCfg) {
     if (!device_ || !context_) return false;
 
-    // 11 unified shapes + 1 cross-morph transition = 12 cells (6x2 grid)
+    // Two rows of shapes and a third row showing the text stem folding into the head.
     const UINT cellW = 240;
     const UINT cellH = 220;
     const UINT cols = 6;
-    const UINT rows = 2;
+    const UINT rows = 3;
     const UINT totalW = cellW * cols;
     const UINT totalH = cellH * rows;
 
@@ -1103,7 +1150,7 @@ bool D3DRenderer::RenderShapesShowcase(const std::wstring& outPngPath, const App
         { 6, 6, 1.0f }, { 7, 7, 1.0f }, { 8, 8, 1.0f }, { 9, 9, 1.0f }, { 10, 10, 1.0f }, { 0, 1, 0.50f }
     };
 
-    for (UINT idx = 0; idx < 12; ++idx) {
+    for (UINT idx = 0; idx < rows * cols; ++idx) {
         UINT r = idx / cols;
         UINT c = idx % cols;
         float cx = static_cast<float>(c * cellW + cellW / 2);
@@ -1118,9 +1165,14 @@ bool D3DRenderer::RenderShapesShowcase(const std::wstring& outPngPath, const App
         snap.arrowAngle = MotionEngine::kRestAngleRad;
         snap.clickScale = 1.0f;
         snap.masterOpacity = 1.0f;
-        snap.prevShape = cells[idx].prevS;
-        snap.currShape = cells[idx].currS;
-        snap.shapeBlend = cells[idx].blend;
+        if (r == 2) {
+            snap.prevShape = snap.currShape = static_cast<int>(CursorShape::IBeam);
+            snap.morph = static_cast<float>(c) / (cols - 1);
+        } else {
+            snap.prevShape = cells[idx].prevS;
+            snap.currShape = cells[idx].currS;
+            snap.shapeBlend = cells[idx].blend;
+        }
         snap.minX = static_cast<float>(c * cellW + 4);
         snap.minY = static_cast<float>(r * cellH + 4);
         snap.maxX = static_cast<float>((c + 1) * cellW - 4);

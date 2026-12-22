@@ -4,7 +4,7 @@
 
 namespace fc {
 
-// Split into three string literals to stay well below MSVC's 16 KB single-literal limit.
+// Split into string literals to stay below MSVC's 16 KB single-literal limit.
 inline constexpr const char* kFluidCursorHLSL_Part1 = R"HLSL(
 cbuffer FrameCB : register(b0)
 {
@@ -17,15 +17,18 @@ cbuffer FrameCB : register(b0)
     float4 clickState;         // x = clickScale, y = clickPulse [0..1], zw = clickPos local px
     float4 styleParams;        // x = trailPeakOpacity, y = glowBoost, z = trailCount, w = masterOpacity [0..1]
     float4 shapeState;         // x = prevShape, y = currShape, z = shapeBlend [0..1], w = curveSpin [-1..1]
-    float4 variantParams;      // x = cursorStyle (0..3), y = trailStyle (0..4), z = timeSec, w = unused
+    float4 variantParams;      // x = cursorStyle (0..3), y = trailStyle (0..4), z = timeSec, w = speed heat [0..1]
 
     float4 arrowFillColor;     // rgba
     float4 arrowRimColor;      // rgba
     float4 arrowShadowColor;   // rgba
     float4 trailCoreColor;     // rgba
     float4 trailEdgeColor;     // rgba
+    float4 slashParams;        // xy = unit tangent, z = blade intensity
 
     float4 trailNodes[128];    // xy = local px, z = radius px, w = normalized alpha [0..1]
+    float4 sparkSegments[32];  // xy = center, zw = half-length vector
+    float4 sparkStyles[32];    // x = radius, y = fading brightness
 };
 
 static const float PI = 3.14159265359;
@@ -34,23 +37,40 @@ struct VSOut
 {
     float4 posH  : SV_POSITION;
     float2 pixPx : TEXCOORD0;
+    nointerpolation float3 spark : TEXCOORD1; // half-length, radius, brightness
 };
 
-VSOut VSMain(uint vid : SV_VertexID)
+VSOut VSMain(uint vid : SV_VertexID, uint instance : SV_InstanceID)
 {
+    VSOut o;
     float2 pix;
-    if (vid == 0u)      pix = quadCorners01.xy;
-    else if (vid == 1u) pix = quadCorners01.zw;
-    else if (vid == 2u) pix = quadCorners23.xy;
-    else                pix = quadCorners23.zw;
+    if (instance == 0u)
+    {
+        if (vid == 0u)      pix = quadCorners01.xy;
+        else if (vid == 1u) pix = quadCorners01.zw;
+        else if (vid == 2u) pix = quadCorners23.xy;
+        else                pix = quadCorners23.zw;
+        o.pixPx = pix;
+        o.spark = 0.0;
+    }
+    else
+    {
+        float4 seg = sparkSegments[instance - 1u];
+        float2 style = sparkStyles[instance - 1u].xy;
+        float halfLen = max(length(seg.zw), 0.001);
+        float2 axis = seg.zw / halfLen;
+        float2 corner = float2((vid & 1u) ? 1 : -1, (vid & 2u) ? 1 : -1);
+        float2 offset = corner * (float2(halfLen, 0) + 3.0 * style.x + 1.0);
+        pix = seg.xy + axis * offset.x + float2(-axis.y, axis.x) * offset.y;
+        o.pixPx = offset;
+        o.spark = float3(halfLen, style);
+    }
 
     float2 ndc;
     ndc.x = (pix.x / viewportOriginSize.z) * 2.0 - 1.0;
     ndc.y = 1.0 - (pix.y / viewportOriginSize.w) * 2.0;
 
-    VSOut o;
     o.posH = float4(ndc, 0.0, 1.0);
-    o.pixPx = pix;
     return o;
 }
 
@@ -306,18 +326,20 @@ float sdHandShape(float2 rel, float L)
     return dBody;
 }
 
-// 2: Refined minimalist I-Beam text cursor
-float sdIBeamShape(float2 rel, float L)
+// 2: Retract the serifs, then shorten and thicken the stem at the text hotspot.
+// At full speed all three capsules coincide with the trail head.
+float sdIBeamShape(float2 rel, float L, float rHead, float morph)
 {
-    float halfH = 0.48 * L;
-    float serifW = 0.20 * L;
-    float thick = 0.056 * L;
+    float close = smoothstep(0.0, 0.96, morph);
+    float halfH = 0.48 * L * (1.0 - close);
+    float serifW = 0.20 * L * (1.0 - smoothstep(0.0, 0.68, morph));
+    float thick = lerp(0.056 * L, rHead, smoothstep(0.12, 0.96, morph));
 
     float dStem = sdSegment(rel, float2(0.0, -halfH), float2(0.0, halfH)) - thick;
     float dTop  = sdSegment(rel, float2(-serifW, -halfH), float2(serifW, -halfH)) - (thick * 0.92);
     float dBot  = sdSegment(rel, float2(-serifW,  halfH), float2(serifW,  halfH)) - (thick * 0.92);
 
-    return smin(dStem, min(dTop, dBot), 0.075 * L);
+    return smin(dStem, min(dTop, dBot), 0.075 * L * (1.0 - close));
 }
 
 // 3..6: Unified rounded double-headed resize arrow along arbitrary axisAngle
@@ -422,12 +444,17 @@ float EvalSingleShape(int shapeId, float2 rel, float L, float rHead, float arrow
         return sdAppStartingShape(rel, L, rHead, arrowAngle, morph, curveSpin, cursorStyle, timeSec);
     }
 
+    [branch]
+    if (shapeId == 2)
+    {
+        return sdIBeamShape(rel, L, rHead, morph);
+    }
+
     float dRest = 1e6;
     [branch]
     switch (shapeId)
     {
     case 1:  dRest = sdHandShape(rel, L); break;
-    case 2:  dRest = sdIBeamShape(rel, L); break;
     case 3:
     case 4:
     case 5:
@@ -480,7 +507,8 @@ float EvalUnifiedCursorSDF(
                                                       : ((prevShape == 1) ? float2(0.14 * L, 0.44 * L) : float2(0.0, 0.0));
     float2 cCurr = (currShape == 0 || currShape == 9) ? float2(0.18 * L, 0.36 * L) * arrowCenterOff
                                                       : ((currShape == 1) ? float2(0.14 * L, 0.44 * L) : float2(0.0, 0.0));
-    float2 centerShift = (cCurr - cPrev);
+    float shapePresence = 1.0 - smoothstep(0.10, 0.86, morph);
+    float2 centerShift = (cCurr - cPrev) * shapePresence;
 
     int passCount = doBlend ? 2 : 1;
     float dRes[2] = { 1e6, 1e6 };
@@ -497,8 +525,34 @@ float EvalUnifiedCursorSDF(
     }
 
     if (!doBlend) return dRes[0];
-    float bridgeBoost = 0.032 * L * sin(shapeBlend * PI);
+    float bridgeBoost = 0.032 * L * sin(shapeBlend * PI) * shapePresence;
     return lerp(dRes[0], dRes[1], shapeBlend) - bridgeBoost;
+}
+)HLSL";
+
+inline constexpr const char* kSlashHLSL = R"HLSL(
+float BladeCoverage(float distancePx, float alpha, float dpi)
+{
+    float width = (0.22 + 0.64 * alpha) * dpi;
+    return (1.0 - smoothstep(width * 0.25, width + 0.48, distancePx)) * sqrt(saturate(alpha));
+}
+
+// A narrow double taper with its brightest point exactly on the hotspot.
+float4 SlashLight(float2 rel, float blade, float radius, float dpi)
+{
+    float2 axis = slashParams.xy;
+    float along = dot(rel, axis);
+    float across = abs(dot(rel, float2(-axis.y, axis.x)));
+    float extent = clamp(radius * 3.5, 9.0 * dpi, 22.0 * dpi);
+    float u = abs(along) / (extent * ((along < 0.0) ? 0.72 : 1.0));
+    float taper = saturate(1.0 - u);
+    float width = clamp(radius * 0.48, 1.1 * dpi, 3.0 * dpi) * taper;
+    float tip = (1.0 - smoothstep(width * 0.35, width + 0.65, across)) * smoothstep(0.0, 0.15, taper);
+    float glow = saturate(1.0 - across / (width * 3.0 + dpi)) * taper;
+    float core = max(blade, tip);
+    float a = saturate(core + 0.45 * glow) * slashParams.z;
+    float3 rgb = lerp(trailCoreColor.rgb, float3(1,1,1), 0.4 + 0.6 * core);
+    return float4(rgb * a, a);
 }
 )HLSL";
 
@@ -511,6 +565,23 @@ float4 PSMain(VSOut inp) : SV_TARGET
         return float4(0.0, 0.0, 0.0, 0.0);
     }
 
+    // Instance zero draws the cursor and trail. Each spark shades only its own
+    // small quad, with no particle loop in the full ribbon's pixel shader.
+    [branch]
+    if (inp.spark.x > 0.0)
+    {
+        float2 q = inp.pixPx;
+        float radius = inp.spark.y;
+        float d = length(float2(max(abs(q.x) - inp.spark.x, 0.0), q.y));
+        float tail = saturate(0.5 + 0.5 * q.x / inp.spark.x);
+        float core = 1.0 - smoothstep(0.0, radius * (0.68 + tail * 0.65) + 0.55, d);
+        float halo = 1.0 - smoothstep(0.0, 3.0 * radius + 0.8, d);
+        float alpha = saturate(core + 0.30 * halo) * inp.spark.z * masterOpacity;
+        float3 tint = lerp(trailEdgeColor.rgb, trailCoreColor.rgb, 0.52);
+        float3 rgb = lerp(tint, float3(1,1,1), core * (0.38 + 0.6 * tail));
+        return float4(rgb * alpha, alpha);
+    }
+
     float2 pix = inp.pixPx;
     float2 head = headState.xy;
     float morph = saturate(headState.z);
@@ -521,7 +592,8 @@ float4 PSMain(VSOut inp) : SV_TARGET
     float dpi = geomParams.z;
     float showCursor = geomParams.w;
 
-    float trailPeakOpacity = styleParams.x;
+    float heat = variantParams.w;
+    float trailPeakOpacity = lerp(styleParams.x, 1.0, 0.82 * heat);
     float glowBoost = styleParams.y;
     int trailCount = (int)styleParams.z;
 
@@ -542,6 +614,7 @@ float4 PSMain(VSOut inp) : SV_TARGET
     float prevIsArrow = (prevShape == 0 || prevShape == 9) ? arrowCenterStyle : 0.0;
     float currIsArrow = (currShape == 0 || currShape == 9) ? arrowCenterStyle : 0.0;
     float arrowFactor = lerp(prevIsArrow, currIsArrow, shapeBlend);
+    float textFactor = lerp(prevShape == 2 ? 1.0 : 0.0, currShape == 2 ? 1.0 : 0.0, shapeBlend);
 
     // ---------------------------------------------------------
     // 1. Evaluate unified cursor SDF + offset shadow SDF in a single [loop]
@@ -551,8 +624,8 @@ float4 PSMain(VSOut inp) : SV_TARGET
     float2 rel = pix - head;
     float maxCursorR = cursorSize * 1.55 + 10.0 * dpi;
     bool nearHead = (showCursor > 0.5) && (dot(rel, rel) <= maxCursorR * maxCursorR);
-    float cursorPresence = nearHead ? (1.0 - smoothstep(0.08, 0.85, morph)) : 0.0;
-    float rimPresence    = nearHead ? (1.0 - smoothstep(0.04, 0.62, morph)) : 0.0;
+    float cursorPresence = nearHead ? (1.0 - smoothstep(0.08, 0.85 + 0.14 * textFactor, morph)) : 0.0;
+    float rimPresence    = nearHead ? (1.0 - smoothstep(0.04, 0.62 + 0.32 * textFactor, morph)) : 0.0;
 
     [branch]
     if (nearHead)
@@ -580,6 +653,7 @@ float4 PSMain(VSOut inp) : SV_TARGET
     float dTrailNear = 1e6;
     float trailNearAlpha = 0.0;
     float fluidPhase = 0.0;
+    float blade = 0.0;
 
     float aaTrail = max(0.85, 0.95 * dpi);
     float glowScale = (trailStyle == 1) ? 2.15 : ((trailStyle == 4) ? 2.35 : ((trailStyle == 3) ? 0.85 : 1.35));
@@ -608,6 +682,11 @@ float4 PSMain(VSOut inp) : SV_TARGET
             for (int i = 0; i < nBeads; ++i)
             {
                 float4 nd = trailNodes[i];
+                if (slashParams.z > 0.0 && i + 1 < nBeads)
+                {
+                    float spine = sdSegment(pix, nd.xy, trailNodes[i + 1].xy);
+                    blade = max(blade, BladeCoverage(spine, nd.w, dpi));
+                }
                 float beadR = nd.z * 1.05;
                 float2 dp = pix - nd.xy;
                 float maxR = beadR + glowRadius + aaTrail;
@@ -666,6 +745,8 @@ float4 PSMain(VSOut inp) : SV_TARGET
                 float aSeg = lerp(nA.w, nB.w, h);
                 float2 perpVec = pa - ba * h;
                 float dRaw = length(perpVec);
+                if (slashParams.z > 0.0)
+                    blade = max(blade, BladeCoverage(dRaw, aSeg, dpi));
 
                 if (trailStyle == 4)
                 {
@@ -700,18 +781,23 @@ float4 PSMain(VSOut inp) : SV_TARGET
     // ---------------------------------------------------------
     // 3. Unified Single-Pass Composition (Zero Seams / Zero Double-Alpha!)
     // ---------------------------------------------------------
-    float meltStrength = (trailStyle == 2) ? 0.0 : (sin(saturate(morph) * PI) * step(0.02, trailNearAlpha));
-    float dFused = (nearHead && meltStrength > 0.01 && dTrailNear < 1e5)
-        ? smin(dCursor, dTrailNear, meltStrength * rHead * 0.38)
-        : dCursor;
+    // A barely visible trail must not instantly replace a thin stem with a full-width disk.
+    float dFused = dCursor;
+    if (nearHead && trailStyle != 2 && trailNearAlpha > 0.0)
+    {
+        float joined = smin(dCursor, dTrailNear, sin(morph * PI) * rHead * 0.38);
+        float joinWeight = smoothstep(0.0, 0.65, trailNearAlpha) * (1.0 - textFactor) * cursorPresence;
+        dFused = lerp(dCursor, joined, joinWeight);
+    }
 
     float aaCursor = max(0.62, 0.70 * dpi);
     float cursorCov = nearHead
         ? (1.0 - smoothstep(-aaCursor * 0.45, aaCursor * 0.85, dFused))
         : 0.0;
 
-    float cursorMeltMask = nearHead ? (1.0 - smoothstep(0.72, 0.96, morph)) : 0.0;
-    float cursorBodyA = cursorCov * lerp(trailPeakOpacity, arrowFillColor.a, cursorPresence) * cursorMeltMask;
+    // A short shutter can exhaust its samples before the cursor blooms back.
+    // Keep the head through that interval. max() below avoids double opacity.
+    float cursorBodyA = cursorCov * lerp(trailPeakOpacity, arrowFillColor.a, cursorPresence);
     float trailBodyA = trailCoreAlpha * trailPeakOpacity;
 
     float bodyA = saturate(max(trailBodyA, cursorBodyA));
@@ -725,6 +811,12 @@ float4 PSMain(VSOut inp) : SV_TARGET
         dynamicTrailEdge = lerp(trailEdgeColor.rgb, saturate(irid * 1.15), 0.85);
     }
 
+    // Retain a cool, theme-tinted tail and a contrasting edge on light desktops.
+    float3 whiteHot = lerp(trailCoreColor.rgb, float3(1, 1, 1), 0.90);
+    float localHeat = heat * lerp(0.40, 1.0, max(trailCoreAlpha, cursorCov));
+    dynamicTrailCore = lerp(dynamicTrailCore, whiteHot, localHeat);
+    dynamicTrailEdge = lerp(dynamicTrailEdge, arrowShadowColor.rgb, heat * 0.52);
+
     float gradT = saturate((rel.y + cursorSize * 0.35) / max(cursorSize * 1.1, 1.0));
     float3 restGradRGB = saturate(lerp(arrowFillColor.rgb * 1.04, arrowFillColor.rgb * 0.91, gradT));
     float colorMix = saturate(cursorCov * cursorPresence);
@@ -735,7 +827,7 @@ float4 PSMain(VSOut inp) : SV_TARGET
 
     // Layer A: Subtle trail outer contrast edge / luminous neon or fluid halo
     float haloBoost = (trailStyle == 1 || trailStyle == 4) ? (0.60 + glowBoost * 0.95) : (0.38 + glowBoost * 0.85);
-    float trailHaloA = saturate(trailGlowAlpha * trailEdgeColor.a * haloBoost);
+    float trailHaloA = saturate(trailGlowAlpha * (trailEdgeColor.a * haloBoost + 0.32 * heat));
     if (trailHaloA > 0.0005)
     {
         outRGB = dynamicTrailEdge * trailHaloA;
@@ -781,6 +873,14 @@ float4 PSMain(VSOut inp) : SV_TARGET
         outA = bodyA + outA * (1.0 - bodyA);
     }
 
+    [branch]
+    if (slashParams.z > 0.0)
+    {
+        float4 light = SlashLight(rel, blade, rHead, dpi);
+        outRGB = light.rgb + outRGB * (1.0 - light.a);
+        outA = light.a + outA * (1.0 - light.a);
+    }
+
     // Layer D: Refined contrast rim around resting cursor shape
     if (nearHead && rimPresence > 0.005)
     {
@@ -823,6 +923,7 @@ float4 PSMain(VSOut inp) : SV_TARGET
 inline std::string GetFluidCursorHLSL() {
     std::string src(kFluidCursorHLSL_Part1);
     src += kFluidCursorHLSL_Part2;
+    src += kSlashHLSL;
     src += kFluidCursorHLSL_Part3;
     return src;
 }
