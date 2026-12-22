@@ -548,7 +548,7 @@ MotionSnapshot MotionEngine::Step(
         }
     }
 
-    // 5. Cross-shape smooth SDF morph state machine (all 11 unified shapes!)
+    // 5. Cross-shape smooth SDF morph state machine
     if (targetShape != currShape_) {
         if (targetShape == prevShape_ && shapeBlendRaw_ < 1.0f) {
             std::swap(prevShape_, currShape_);
@@ -568,7 +568,7 @@ MotionSnapshot MotionEngine::Step(
         }
     }
 
-    // Symmetric easing keeps the same shape when a text boundary reverses the transition.
+    // Symmetric easing keeps the shape continuous on quick reversals.
     float shapeEased = SmoothStep(0.0f, 1.0f, shapeBlendRaw_);
     float shapeBreathScale = 1.0f + 0.055f * std::sin(shapeEased * kPi) * (1.0f - morph_);
 
