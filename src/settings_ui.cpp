@@ -23,6 +23,8 @@ constexpr wchar_t kSettingsClassName[] = L"FluidCursorSettingsWindowClass";
 
 enum CtrlId : int {
     IDC_CHK_ENABLED       = 2001,
+    IDC_CHK_CPU           = 2002,
+    IDC_CHK_GPU           = 2003,
 
     IDC_BTN_THEME_FIRST   = 2010, // 2010..2015 (6 theme preview tiles)
     IDC_BTN_CURSOR_FIRST  = 2020, // 2020..2023 (4 cursor preview tiles)
@@ -615,8 +617,11 @@ void SettingsUI::CreateControls(HWND hwnd) {
     // --- Header Bar ---
     std::wstring hdr = std::wstring(L"FluidCursor v") + kAppVersionW;
     addCtrl(L"STATIC", hdr.c_str(), SS_LEFT, 16, 10, 178, 24, 0, fontTitle_);
-    chkEnabled_ = addCtrl(L"BUTTON", L"启用动态变形特效", BS_AUTOCHECKBOX | WS_TABSTOP, 204, 12, 180, 20, IDC_CHK_ENABLED, fontBold_);
-    addCtrl(L"STATIC", L"点击图标实时切换", SS_RIGHT, 412, 13, 132, 18, 0, fontRegular_);
+    chkEnabled_ = addCtrl(L"BUTTON", L"启用动态特效", BS_AUTOCHECKBOX | WS_TABSTOP, 191, 12, 134, 20, IDC_CHK_ENABLED, fontBold_);
+    chkCpu_ = addCtrl(L"BUTTON", L"CPU 渲染", BS_AUTOCHECKBOX | WS_TABSTOP, 330, 12, 100, 20, IDC_CHK_CPU, fontRegular_);
+    chkGpu_ = addCtrl(L"BUTTON", L"GPU 加速", BS_AUTOCHECKBOX | WS_TABSTOP, 440, 12, 104, 20, IDC_CHK_GPU, fontRegular_);
+    AddTooltip(chkCpu_, L"可与 GPU 加速同时开启。只选 CPU 时不加载显卡驱动进行绘制。");
+    AddTooltip(chkGpu_, L"双开时与 CPU 分块协作。只选 GPU 时优先用显卡绘制，显卡不可用时自动回退到 CPU。");
 
     // --- Section 1: Pure Graphical Preview Buttons (Zero dropdowns!) ---
     addCtrl(L"BUTTON", L"外观与高速特效", BS_GROUPBOX, 16, 38, 528, 266, 0, fontBold_);
@@ -755,6 +760,8 @@ void SettingsUI::PopulateFromState() {
     suppressEvents_ = true;
 
     SetCheck(chkEnabled_, currentEnabled_);
+    SetCheck(chkCpu_, currentCfg_.cpuRendering);
+    SetCheck(chkGpu_, currentCfg_.gpuAcceleration);
     for (const auto& effect : effects_) {
         SetCheck(effect.check, currentCfg_.*effect.flag);
     }
@@ -1259,6 +1266,19 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (code == BN_CLICKED && effectIndex < effects_.size()) {
             const auto& effect = effects_[effectIndex];
             currentCfg_.*effect.flag = GetCheck(effect.check);
+            if (callbacks_.onConfigChanged) callbacks_.onConfigChanged(currentCfg_, true);
+            return 0;
+        }
+        if ((id == IDC_CHK_CPU || id == IDC_CHK_GPU) && code == BN_CLICKED) {
+            currentCfg_.cpuRendering = GetCheck(chkCpu_);
+            currentCfg_.gpuAcceleration = GetCheck(chkGpu_);
+            // Keep a renderer selected when the user clears the last check.
+            if (!currentCfg_.cpuRendering && !currentCfg_.gpuAcceleration) {
+                currentCfg_.cpuRendering = id == IDC_CHK_GPU;
+                currentCfg_.gpuAcceleration = id == IDC_CHK_CPU;
+                SetCheck(chkCpu_, currentCfg_.cpuRendering);
+                SetCheck(chkGpu_, currentCfg_.gpuAcceleration);
+            }
             if (callbacks_.onConfigChanged) callbacks_.onConfigChanged(currentCfg_, true);
             return 0;
         }

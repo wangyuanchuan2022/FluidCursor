@@ -84,6 +84,8 @@ struct AppConfig {
     bool directionalRecovery = true;  // CW/CCW curvature-aware bloom & angular settle (always enabled by default)
     bool physicsMotionBlur = false;   // Frame-displacement physical shutter motion blur trail mode
     bool shakeToLocate = false;       // macOS-style shake cursor rapidly to enlarge & locate
+    bool cpuRendering = true;         // Participate in tile shading while the GPU is running
+    bool gpuAcceleration = true;      // Optional D3D11 compute, with same-frame CPU fallback
     bool excludeFromCapture = false;  // Hide overlay cursor from screenshots / screen capture (WDA_EXCLUDEFROMCAPTURE)
     bool hardwareCursorMode = false;  // Synthesize 32bpp ARGB hardware cursors for physical 0ms pointer latency
     bool autoHardwareCursorInRemote = true; // Automatically enable 0ms hardware cursor mode during Parsec / RDP remote sessions

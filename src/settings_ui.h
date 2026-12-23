@@ -77,6 +77,8 @@ private:
 
     // Control handles
     HWND chkEnabled_ = nullptr;
+    HWND chkCpu_ = nullptr;
+    HWND chkGpu_ = nullptr;
 
     // Owner-drawn graphical preview buttons (no dropdowns!)
     static constexpr size_t kThemeCount = 6;

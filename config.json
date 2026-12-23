@@ -18,6 +18,8 @@
   "clickPulse": true,
   "physicsMotionBlur": false,
   "shakeToLocate": false,
+  "cpuRendering": true,
+  "gpuAcceleration": true,
   "excludeFromCapture": false,
   "hardwareCursorMode": false,
   "autoHardwareCursorInRemote": true,

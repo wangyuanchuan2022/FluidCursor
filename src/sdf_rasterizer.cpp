@@ -972,7 +972,10 @@ void SdfRasterizer::RenderToBuffer(
     const RasterTarget& target,
     const MotionSnapshot& snap,
     const AppConfig& cfg,
-    bool showArrow) {
+    bool showArrow,
+    GpuTiles* gpu) {
+
+    lastGpuTiles_ = lastCpuTiles_ = 0;
 
     if (!target.bgra || target.width <= 0 || target.height <= 0 || target.strideBytes < target.width * 4) {
         return;
@@ -1259,6 +1262,55 @@ void SdfRasterizer::RenderToBuffer(
         }
     }
 
+    // Live overlays are cleared and fully owned. Do not overwrite unshaded
+    // pixels in a composite target (e.g. a clipped verification sheet).
+    constexpr size_t kHybridMinTiles = 48;
+    size_t cpuPrefix = 0;
+    std::span<const TileWork> submitted;
+    if (gpu && cfg.gpuAcceleration && target.clearBeforeDraw && rw == target.width && rh == target.height &&
+        (!cfg.cpuRendering || tileTotal >= kHybridMinTiles)) {
+        work_.clear();
+        for (int ty = 0; ty < tilesY; ++ty) {
+            for (int tx = 0; tx < tilesX; ++tx) {
+                const auto& cell = tiles_[size_t(ty) * tilesX + tx];
+                if (!cell.flags) continue;
+                // Limit shader loops to this cell's segment range. Keep global
+                // indices so taper, fluid phase and head fusion stay continuous.
+                int first = 0, end = 0;
+                if (cell.flags & kTileTrail) {
+                    first = cell.segLo ? std::countr_zero(cell.segLo) : 64 + std::countr_zero(cell.segHi);
+                    end = cell.segHi ? 128 - std::countl_zero(cell.segHi) : 64 - std::countl_zero(cell.segLo);
+                }
+                work_.push_back({uint32_t(tx * 16), uint32_t(ty * 16), uint32_t(first), uint32_t(end)});
+            }
+        }
+        if (!work_.empty() && work_.size() <= GpuTiles::kMaxTiles &&
+            (!cfg.cpuRendering || work_.size() >= kHybridMinTiles)) {
+            TileFrame frame{};
+            frame.trailBounds = {0, 0, float(rw), float(rh)};
+            frame.head = {head.x, head.y, morph, angle};
+            frame.geometry = {cfg.arrowSize * dpi, rHead, dpi, showArrow ? 1.f : 0.f};
+            frame.click = {snap.clickScale, clickPulse, clickPos.x, clickPos.y};
+            frame.style = {peakOpacity, glowBoost, float(trailCount), masterOpacity};
+            frame.shape = {float(prevShape), float(currShape), shapeBlend, curveSpin};
+            frame.variant = {float(cursorStyle), float(trailStyle), timeSec, heat};
+            frame.fill = theme.arrowFill;
+            frame.rim = theme.arrowRim;
+            frame.shadow = theme.arrowShadow;
+            frame.core = theme.trailCore;
+            frame.edge = theme.trailEdge;
+            frame.slash = {slashX, slashY, slashZ, 0};
+            frame.animation.x = growMode ? 0.f : 1.f;
+            for (int i = 0; i < trailCount; ++i) {
+                const auto& n = snap.trail[i];
+                frame.nodes[i] = {n.x - originX, n.y - originY, n.radius, n.alpha};
+            }
+            cpuPrefix = cfg.cpuRendering ? 4u : 0u;
+            auto batch = std::span<const TileWork>(work_).subspan(cpuPrefix);
+            if (gpu->Submit(frame, batch)) submitted = batch;
+        }
+    }
+
     // Precompute per-frame rim & halo constants
     const float aaCursor = std::max(0.62f, 0.70f * dpi);
     const float slenderFactor = Lerp(ShapeSlenderWeight(prevShape, cursorStyle), ShapeSlenderWeight(currShape, cursorStyle), shapeBlend);
@@ -1280,7 +1332,7 @@ void SdfRasterizer::RenderToBuffer(
     const float shadowEvalCutoff = shadowBlur * 1.5f + 2.0f * dpi;
 
     // 5. Shade ONLY occupied 16x16 tiles (pixel-center sampling: x + 0.5f, y + 0.5f)
-    for (int ty = 0; ty < tilesY; ++ty) {
+    for (int ty = 0; ty < tilesY && !lastGpuTiles_; ++ty) {
         const int py0 = ry0 + (ty << 4);
         const int py1 = std::min(py0 + 16, ry1);
         const TileCell* tileRow = tiles_.data() + static_cast<size_t>(ty) * tilesX;
@@ -1288,6 +1340,17 @@ void SdfRasterizer::RenderToBuffer(
         for (int tx = 0; tx < tilesX; ++tx) {
             const TileCell& cell = tileRow[tx];
             if (cell.flags == 0) continue;
+
+            // Same ordering as work_. Keep shading while the GPU is busy,
+            // then copy only the remaining cells. Never wait on a previous frame.
+            if (!submitted.empty() && lastCpuTiles_ >= cpuPrefix && lastCpuTiles_ % 4 == 0) {
+                const size_t done = lastCpuTiles_ - cpuPrefix;
+                if (gpu->Collect(target, submitted, done, !cfg.cpuRendering && done == 0)) {
+                    lastGpuTiles_ = submitted.size() - done;
+                    break;
+                }
+            }
+            ++lastCpuTiles_;
 
             const int px0 = rx0 + (tx << 4);
             const int px1 = std::min(px0 + 16, rx1);

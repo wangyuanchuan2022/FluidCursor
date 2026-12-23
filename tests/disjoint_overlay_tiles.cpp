@@ -8,12 +8,14 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 namespace {
 
 constexpr float kPi = 3.14159265359f;
 int gFailures = 0;
+fc::GpuTiles* gGpu = nullptr;
 
 void Check(bool cond, const char* msg) {
     if (!cond) {
@@ -95,6 +97,8 @@ void VerifyBitExactStitch(
 
     std::vector<uint8_t> stitchBuf(static_cast<size_t>(fullW) * static_cast<size_t>(fullH) * 4u, 0u);
     std::vector<uint8_t> tileBuf;
+    size_t gpuCells = 0;
+    int maxError = 0;
     for (const RECT& t : tiles) {
         const int tw = static_cast<int>(t.right - t.left);
         const int th = static_cast<int>(t.bottom - t.top);
@@ -109,6 +113,18 @@ void VerifyBitExactStitch(
         rt.originY = static_cast<float>(t.top);
         rt.clearBeforeDraw = false;
         rast.RenderToBuffer(rt, snap, cfg, showArrow);
+
+        // Keep the exact CPU stitch check below. Also compare live-style
+        // cleared targets with the same nonzero origin on real hardware.
+        if (gGpu) {
+            std::vector<uint8_t> hybrid(tileBuf.size(), 0xff);
+            rt.bgra = hybrid.data();
+            rt.clearBeforeDraw = true;
+            rast.RenderToBuffer(rt, snap, cfg, showArrow, gGpu);
+            gpuCells += rast.LastGpuTiles();
+            for (size_t i = 0; i < hybrid.size(); ++i)
+                maxError = std::max(maxError, std::abs(int(hybrid[i]) - int(tileBuf[i])));
+        }
 
         const int ox = static_cast<int>(t.left - x0);
         const int oy = static_cast<int>(t.top - y0);
@@ -135,11 +151,25 @@ void VerifyBitExactStitch(
                 label, fullW, fullH, tiles.size(), nonZeroPixels, diffPixels);
     Check(nonZeroPixels > 1000, "Test scenario must actually render visible trail pixels");
     Check(diffPixels == 0, "Stitched disjoint tiles must be BIT-FOR-BIT identical to unclipped full render");
+    if (gGpu) {
+        std::printf("[%s] hybrid GPU cells=%zu max channel error=%d\n", label, gpuCells, maxError);
+        Check(gpuCells > 0 && maxError <= 2, "4K hybrid output must match CPU within 2/255");
+    }
 }
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    fc::GpuTiles gpu;
+    if (argc > 1 && std::strcmp(argv[1], "--require-gpu") == 0) {
+        const auto deadline = GetTickCount64() + 8000;
+        while (!gpu.Ready() && GetTickCount64() < deadline) Sleep(10);
+        if (!gpu.Ready()) {
+            std::fprintf(stderr, "Hardware compute device unavailable\n");
+            return 1;
+        }
+        gGpu = &gpu;
+    }
     const RECT kScreen4K{ 0, 0, 3840, 2159 };
     const float kDpi4K = 1.75f;
 

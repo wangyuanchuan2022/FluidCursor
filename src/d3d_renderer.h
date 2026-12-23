@@ -27,9 +27,9 @@ struct HardwareCursorBakeMetrics {
     float appliedScale = 1.0f;
 };
 
-// Pure CPU 16x16 tile-culled SDF + movable WS_EX_LAYERED (UpdateLayeredWindow) renderer.
+// CPU/GPU 16x16 tile-culled SDF + movable WS_EX_LAYERED (UpdateLayeredWindow) renderer.
 // Uses 1 overlay HWND for everyday motion and lazily partitions giant 4K sweeps into up to 8
-// strictly disjoint tight strip windows sharing a single <=4 MiB DIBSection (0 clipping, 0 seams, <15 MB Commit).
+// strictly disjoint tight strip windows sharing a single <=4 MiB DIBSection.
 class D3DRenderer {
 public:
     static constexpr int kMaxDibPixels      = 1048576; // 4.0 MiB hard single-DIB Commit ceiling
@@ -114,6 +114,7 @@ private:
     void SubmitAllTransparent();
 
     SdfRasterizer rasterizer_;
+    GpuTiles gpu_;
     std::vector<MonitorDesc> monitors_;
     RECT virtualBounds_{ 0, 0, 1920, 1080 };
 

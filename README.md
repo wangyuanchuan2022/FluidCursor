@@ -6,15 +6,15 @@
 
 轻量、极致丝滑的 Windows 动态变形指针与流光拖尾桌面工具 — **快速移动时箭头顺滑融进流线拖尾，停下来再自然舒展恢复为箭头**。
 
-A lightweight, GPU-accelerated Windows desktop cursor overlay built with native **C++20 + Direct3D 11 + DirectComposition + HLSL 2D SDF**. Your rounded dart pointer seamlessly melts into a sleek tapered comet trail during fast motion and smoothly blooms back into a crisp arrow when you stop.
+A lightweight Windows cursor overlay built with **C++20 and 2D signed distance fields**. The pointer melts into a tapered trail during fast motion and returns to its resting shape when you stop. CPU rendering and optional Direct3D 11 compute acceleration can work together on the same frame.
 
 ![FluidCursor Morph & Theme Preview](preview.png)
 
-> 预览图由内置 GPU 着色器在 4K 150% DPI 下直接渲染生成：依次展示 **极简雾白 × Skydive 圆角箭头 × 彗星流光**、**冰蓝清透 × 经典带柄箭头 × 霓虹丝带**、**自定义 HEX 霓虹粉 × osu! 圆环准星 × 光点尾迹**、**墨曜暗灰 × 极简光点** 以及 **流体虹彩涡流** 的速度变形全过程。
+> 离线预览依次展示 **极简雾白 × Skydive 圆角箭头 × 彗星流光**、**冰蓝清透 × 经典带柄箭头 × 霓虹丝带**、**自定义 HEX 霓虹粉 × osu! 圆环准星 × 光点尾迹**、**墨曜暗灰 × 极简光点** 以及 **流体虹彩涡流** 的速度变形全过程。
 
 ![FluidCursor Multi-Shape & Custom Style Showcase](shapes_preview.png)
 
-> 11 种系统指针与两种抓手的 GPU 实渲预览：第 3 行展示输入法/文字竖线（I-Beam）快速移动时平滑收拢融入拖尾，第 4 行展示浏览器/应用抓手从张手到握拳的连续形变。
+> 第 3 行展示文字竖线（I-Beam）快速移动时平滑收拢融入拖尾，第 4 行展示浏览器和应用中的抓手从张手到握拳的连续形变。
 
 ---
 
@@ -33,10 +33,10 @@ A lightweight, GPU-accelerated Windows desktop cursor overlay built with native 
   - **5 种拖尾风格 + 3 项高速特效**：`comet`（液态彗星流光）、`neon`（霓虹辉光丝带）、`beads`（osu! 光点尾迹）、`minimal`（极细轻盈丝线）、`fluid`（流体虹彩涡流），支持独立开关 **速度分级配色 / 空间斩击 / 火花粒子**。
   - **晃动鼠标放大定位 + 截图自动隐藏 + 快捷键可开关自定义**：支持 macOS 风格的快速晃动放大定位、一键在截屏/录屏中隐藏指针叠层（`WDA_EXCLUDEFROMCAPTURE`）、关闭或自定义全局快捷键、以及按前景进程名自动暂停的 `disabledProcesses` 黑名单。
   - **隐藏系统托盘图标 & 平滑静止自动隐藏**：支持一键隐藏托盘图标与 1 ~ 30 秒无操作渐隐恢复，隐藏期间 0% CPU / 0% GPU。
-- **原生极致性能与高稳定性渲染管线**：
-  - 纯 **C++20 静态编译单文件（~504 KB）**，无 Electron、无 .NET GC 停顿、零第三方运行库依赖。
-  - **零黑屏防污染渲染管线**：`FLIP_DISCARD` + 全屏硬件快速清屏（Fast Clear）+ 紧贴轨迹的**方向包围盒（OBB，斜向滑动减少 60%+ 无效像素着色）** + `SetMaximumFrameLatency(1)` 1 帧背压，彻底避免部分显卡驱动下的局部脏矩形黑屏/橡皮擦残留，同时保持低配核显高刷不卡顿。
-  - **窗口线程与 GPU 渲染线程彻底解耦** + **多显示器原生刷新率高精度定时同步** + `Per-Monitor DPI V2` 自动适配 + **静止 0% CPU 自动休眠**。
+- **渲染与性能**
+  - **CPU 与 GPU 可以同时工作**。程序将画面划分为 16×16 像素的图块，只绘制指针、拖尾和点击波纹覆盖的部分。火花由 CPU 最后统一合成。
+  - **按轨迹范围更新窗口**。日常移动使用一个透明窗口，大幅甩动时将轨迹拆成多个互不重叠的区域，通过 `UpdateLayeredWindow` 提交。静止形态平移时可复用已经绘好的指针。
+  - **按需加载 Direct3D 11**。计算着色器在构建时编译并嵌入程序。启用 GPU 会额外占用驱动和缓冲区内存，空闲时释放较大的图块缓冲区。
   - **原生兼容 Win11 自动隐藏任务栏**：为叠层窗口设置 `NonRudeHWND` 属性并在自动隐藏任务栏边缘自动留出 1px 触发间隙，在最大化/全屏软件下依然可顺畅呼出任务栏。
 - **全面系统界面覆盖与防丢光标守卫**：
   - **免提权直通任务栏与系统设置**：通过实机 `GW_HWNDPREV` 实时 Z-Order 与 `GetWindowBand` 精准判断，不再对 Win11 任务栏、系统托盘弹窗、Windows 设置、微软商店、计算器、终端等普通同级系统界面误退让。
@@ -54,10 +54,22 @@ A lightweight, GPU-accelerated Windows desktop cursor overlay built with native 
    - **`Ctrl + Alt + S`**：随时打开设置面板（隐藏托盘图标后也能快速唤出）
 4. **双击右下角托盘图标**打开原生图形设置面板，拖动滑块与调色盘实时生效；**右键托盘图标**可快速切换主题、指针/拖尾样式、自动隐藏与开机自启。
 
+### 选择渲染方式
+
+按 `Ctrl + Alt + S` 或双击托盘图标，在设置窗口顶部勾选 **CPU 渲染** 和 **GPU 加速**。更改立即生效，并保存到配置文件。
+
+| CPU 渲染 | GPU 加速 | 工作方式 |
+| --- | --- | --- |
+| 开 | 开 | 默认。小范围移动由 CPU 处理。较大的动态画面由两者分块绘制，CPU 在 GPU 工作期间继续绘制，随后只读取剩余图块。 |
+| 开 | 关 | 全部图块由 CPU 绘制，适合希望避免唤醒显卡的场景。 |
+| 关 | 开 | 优先由 GPU 绘制图块，CPU 负责准备轨迹和合成。适合希望减少 CPU 绘制工作的场景。 |
+
+取消最后一个勾选时，程序会自动勾选另一项。显卡初始化期间、设备不可用或结果未及时返回时，CPU 会补完当前帧。双开的实际耗时取决于驱动和负载，部分设备上只选 GPU 可能更快。
+
 ### 系统要求
 
 - Windows 10 (1803+) / Windows 11 64-bit
-- 支持 Direct3D 11 的显卡（支持多显示器与高刷新率）
+- GPU 加速需要支持 Direct3D 11 功能级别 11_0 的硬件。仅使用 CPU 渲染时无需该功能。
 
 ---
 
@@ -65,6 +77,8 @@ A lightweight, GPU-accelerated Windows desktop cursor overlay built with native 
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
+| `cpuRendering` | `true` | CPU 参与图块绘制。和 `gpuAcceleration` 同时开启时协作绘制同一帧。 |
+| `gpuAcceleration` | `true` | 启用 Direct3D 11 计算着色器。旧配置缺少这两项时默认双开，手动将两项均设为 `false` 时保留 CPU 渲染。 |
 | `preset` | `"mist"` | 预设主题：`mist` / `skydive` / `obsidian` / `pure` / `invert`（黑白高反差）/ `custom`（启用下方自定义 HEX 配色） |
 | `cursorStyle` | `"skydive"` | 指针样式：`skydive`（圆角无柄）/ `classic`（经典带柄）/ `osu`（圆环准星）/ `dot`（悬浮光点） |
 | `trailStyle` | `"comet"` | 拖尾风格：`comet`（彗星流光）/ `neon`（霓虹丝带）/ `beads`（osu! 光点）/ `minimal`（极细丝线）/ `fluid`（流体虹彩涡流） |
@@ -127,10 +141,19 @@ powershell -ExecutionPolicy Bypass -File .\uninstall_uiaccess.ps1
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-编译产物输出到 `build\FluidCursor.exe`。可使用内置离线渲染模式生成 GPU 视觉校验图：
+编译产物输出到 `build\FluidCursor.exe`。离线预览和硬件指针图像都由 CPU 绘制。生成预览图可运行以下命令。
 
 ```powershell
 .\build\FluidCursor.exe --render-preview preview.png --render-shapes shapes_preview.png
+```
+
+运行过 `build.ps1` 生成着色器头文件后，可在 Visual Studio 的 x64 开发者 PowerShell 中对比三种模式。测试比较画面像素，并统计离屏绘制与回读耗时，不涵盖桌面合成和显示延迟。
+
+```powershell
+Push-Location build
+cl.exe /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Fehybrid_tiles.exe ..\tests\hybrid_tiles.cpp ..\src\config.cpp ..\src\motion_engine.cpp ..\src\sdf_rasterizer.cpp ..\src\gpu_tiles.cpp user32.lib
+.\hybrid_tiles.exe --require-gpu
+Pop-Location
 ```
 
 ## License

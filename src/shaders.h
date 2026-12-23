@@ -28,8 +28,10 @@ cbuffer FrameCB : register(b0)
     float4 morphAnimParams;    // x = morphAnimation (0=Grow, 1=Spin), yzw = reserved
 
     float4 trailNodes[128];    // xy = local px, z = radius px, w = normalized alpha [0..1]
+#ifndef FC_COMPUTE
     float4 sparkSegments[32];  // xy = center, zw = half-length vector
     float4 sparkStyles[32];    // x = radius, y = fading brightness
+#endif
 };
 
 static const float PI = 3.14159265359;
@@ -79,6 +81,7 @@ struct VSOut
     nointerpolation float3 spark : TEXCOORD1; // half-length, radius, brightness
 };
 
+#ifndef FC_COMPUTE
 VSOut VSMain(uint vid : SV_VertexID, uint instance : SV_InstanceID)
 {
     VSOut o;
@@ -112,6 +115,7 @@ VSOut VSMain(uint vid : SV_VertexID, uint instance : SV_InstanceID)
     o.posH = float4(ndc, 0.0, 1.0);
     return o;
 }
+#endif
 
 float smin(float a, float b, float k)
 {
@@ -1124,7 +1128,7 @@ float EvalUnifiedCursorSDF(
     float2 centerShift = (cCurr - cPrev) * shapePresence;
 
     int passCount = doBlend ? 2 : 1;
-    float dRes[2] = { 1e6, 1e6 };
+    float d0 = 1e6, d1 = 1e6;
     [loop]
     for (int k = 0; k < passCount; ++k)
     {
@@ -1134,12 +1138,14 @@ float EvalUnifiedCursorSDF(
         {
             pEval = (k == 0) ? (rel - centerShift * shapeBlend) : (rel + centerShift * (1.0 - shapeBlend));
         }
-        dRes[k] = EvalSingleShape(sid, pEval, L, rHead, arrowAngle, morph, curveSpin, cursorStyle, timeSec, grip, growMode);
+        float d = EvalSingleShape(sid, pEval, L, rHead, arrowAngle, morph, curveSpin, cursorStyle, timeSec, grip, growMode);
+        if (k == 0) d0 = d;
+        else d1 = d;
     }
 
-    if (!doBlend) return dRes[0];
+    if (!doBlend) return d0;
     float bridgeBoost = 0.032 * L * sin(shapeBlend * PI) * shapePresence;
-    return lerp(dRes[0], dRes[1], shapeBlend) - bridgeBoost;
+    return lerp(d0, d1, shapeBlend) - bridgeBoost;
 }
 )HLSL";
 
@@ -1173,7 +1179,7 @@ float4 SlashLight(float2 rel, float blade, float radius, float dpi)
 )HLSL";
 
 inline constexpr const char* kFluidCursorHLSL_Part3 = R"HLSL(
-float4 PSMain(VSOut inp) : SV_TARGET
+float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
 {
     float masterOpacity = saturate(styleParams.w);
     if (masterOpacity <= 0.002)
@@ -1256,17 +1262,18 @@ float4 PSMain(VSOut inp) : SV_TARGET
     {
         float2 shadowOff = float2(0.0, 1.35 * dpi);
         int evalPasses = (cursorPresence > 0.005) ? 2 : 1;
-        float sdfOut[2] = { 1e6, 1e6 };
         [loop]
         for (int p = 0; p < evalPasses; ++p)
         {
             float2 pRel = (p == 0) ? rel : (rel - shadowOff);
-            sdfOut[p] = EvalUnifiedCursorSDF(
+            float d = EvalUnifiedCursorSDF(
                 pRel, cursorSize, rHead, angle, morph,
                 prevShape, currShape, shapeBlend, curveSpin, cursorStyle, timeSec, growMode);
+            if (p == 0) {
+                dCursor = d;
+                if (d >= 6.65 * dpi) break;
+            } else dShadow = d;
         }
-        dCursor = sdfOut[0];
-        dShadow = sdfOut[1];
     }
 
     // ---------------------------------------------------------
@@ -1310,7 +1317,7 @@ float4 PSMain(VSOut inp) : SV_TARGET
             // Style 2: osu! cursor-trail glowing orb beads along spline
             int nBeads = min(trailCount, 128);
             [loop]
-            for (int i = 0; i < nBeads; ++i)
+            for (int i = firstSegment; i < min(nBeads, endSegment); ++i)
             {
                 float4 nd = trailNodes[i];
                 if (slashParams.z > 0.0 && i + 1 < nBeads)
@@ -1345,7 +1352,7 @@ float4 PSMain(VSOut inp) : SV_TARGET
             int segCount = min(trailCount - 1, 127);
             float invSeg = 1.0 / max((float)segCount, 1.0);
             [loop]
-            for (int i = 0; i < segCount; ++i)
+            for (int i = firstSegment; i < min(segCount, endSegment); ++i)
             {
                 float4 nA = trailNodes[i];
                 float4 nB = trailNodes[i + 1];
@@ -1459,7 +1466,8 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
 
     float3 dynamicTrailCore = trailCoreColor.rgb;
     float3 dynamicTrailEdge = trailEdgeColor.rgb;
-    if (trailStyle == 4)
+    bool hasTrailColor = trailGlowAlpha > 0.0005 || trailCoreAlpha > 0.0005;
+    if (trailStyle == 4 && hasTrailColor)
     {
         float3 irid = 0.56 + 0.44 * cos(fluidPhase + float3(0.0, 2.094, 4.188));
         dynamicTrailCore = lerp(trailCoreColor.rgb, irid, 0.78);
@@ -1471,8 +1479,11 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
     float profile = 1.0 - smoothstep(0.15 * heat, 0.32 + 0.68 * heat, crossTrail);
     float3 shoulders = lerp(dynamicTrailCore, dynamicTrailEdge, 0.32 * heat);
     float3 whiteHot = lerp(trailCoreColor.rgb, float3(1, 1, 1), 0.96);
-    dynamicTrailCore = lerp(shoulders, whiteHot, heat * profile);
-    dynamicTrailEdge = lerp(dynamicTrailEdge, arrowShadowColor.rgb, heat * 0.52);
+    if (hasTrailColor)
+    {
+        dynamicTrailCore = lerp(shoulders, whiteHot, heat * profile);
+        dynamicTrailEdge = lerp(dynamicTrailEdge, arrowShadowColor.rgb, heat * 0.52);
+    }
 
     float gradT = saturate((rel.y + cursorSize * 0.35) / max(cursorSize * 1.1, 1.0));
     float3 restGradRGB = saturate(lerp(arrowFillColor.rgb * 1.04, arrowFillColor.rgb * 0.91, gradT));
@@ -1599,6 +1610,29 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
     outA = saturate(outA * masterOpacity);
     outRGB = min(max(outRGB, 0.0), outA);
     return float4(outRGB, outA);
+}
+
+float4 PSMain(VSOut inp) : SV_TARGET
+{
+    return ShadeCursor(inp, 0, 128);
+}
+)HLSL";
+
+// Four groups per occupied cell. Pack cells back-to-back so even a long diagonal
+// sweep only needs a readback of the shaded pixels, not the desktop rectangle.
+inline constexpr const char* kTileComputeHLSL = R"HLSL(
+StructuredBuffer<uint4> work : register(t0); // x,y in target; [first,end) segment indices
+RWStructuredBuffer<uint> pixels : register(u0);
+
+[numthreads(16, 4, 1)]
+void CSMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex)
+{
+    uint4 tile = work[group.x];
+    VSOut input = (VSOut)0;
+    input.pixPx = float2(tile.xy + uint2(local.x, local.y + group.y * 4)) + 0.5;
+    float4 color = ShadeCursor(input, int(tile.z), int(tile.w));
+    uint4 p = (uint4)(saturate(color.bgra) * 255.0 + 0.5);
+    pixels[group.x * 256 + group.y * 64 + index] = p.x | (p.y << 8) | (p.z << 16) | (p.w << 24);
 }
 )HLSL";
 
