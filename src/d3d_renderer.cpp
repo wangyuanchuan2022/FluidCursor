@@ -577,6 +577,7 @@ bool D3DRenderer::EnsureDibCapacity(int reqW, int reqH) {
 }
 
 void D3DRenderer::TrimIdleMemory() {
+    gpu_.Trim();
     if (dibBitmap_ && (dibW_ > kBaseDibSide || dibH_ > kBaseDibSide)) {
         ReleaseDib();
         EnsureDibCapacity(kBaseDibSide, kBaseDibSide);
@@ -639,6 +640,7 @@ void D3DRenderer::DestroyOverlayWindow() {
 }
 
 void D3DRenderer::Shutdown() {
+    gpu_.Disable();
     DestroyOverlayWindow();
     monitors_.clear();
 }
@@ -909,6 +911,7 @@ bool D3DRenderer::RenderFrame(
     bool forceSubmit) {
 
     (void)forceSubmit;
+    if (!cfg.gpuAcceleration) gpu_.Disable();
     if (overlayHwnds_.empty() || !IsWindow(overlayHwnds_[0]) || !memDC_) return true;
 
     const bool hasAnything = visible &&
@@ -1034,7 +1037,10 @@ bool D3DRenderer::RenderFrame(
         target.originY = static_cast<float>(y0);
         target.clearBeforeDraw = true;
 
-        rasterizer_.RenderToBuffer(target, snap, cfg, showArrow);
+        // A resting bitmap is reused by subsequent moves. Avoid waking a GPU
+        // for that one-off draw unless the user selected GPU-only rendering.
+        rasterizer_.RenderToBuffer(target, snap, cfg, showArrow,
+                                   staticEligible && cfg.cpuRendering ? nullptr : &gpu_);
 
         POINT ptDst{ x0, y0 };
         POINT ptSrc{ 0, 0 };
@@ -1121,7 +1127,7 @@ bool D3DRenderer::RenderFrame(
         target.originY = static_cast<float>(y0);
         target.clearBeforeDraw = true;
 
-        rasterizer_.RenderToBuffer(target, snap, cfg, showArrow);
+        rasterizer_.RenderToBuffer(target, snap, cfg, showArrow, &gpu_);
 
         POINT ptDst{ x0, y0 };
         SIZE sz{ w, h };

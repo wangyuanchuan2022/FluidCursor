@@ -428,6 +428,8 @@ bool ConfigManager::Load() {
     ExtractJsonBool(content, "clickPulse", config_.clickPulse);
     ExtractJsonBool(content, "physicsMotionBlur", config_.physicsMotionBlur);
     ExtractJsonBool(content, "shakeToLocate", config_.shakeToLocate);
+    ExtractJsonBool(content, "cpuRendering", config_.cpuRendering);
+    ExtractJsonBool(content, "gpuAcceleration", config_.gpuAcceleration);
     ExtractJsonBool(content, "excludeFromCapture", config_.excludeFromCapture);
     ExtractJsonBool(content, "hardwareCursorMode", config_.hardwareCursorMode);
     ExtractJsonBool(content, "autoHardwareCursorInRemote", config_.autoHardwareCursorInRemote);
@@ -455,6 +457,7 @@ bool ConfigManager::Load() {
 }
 
 void ConfigManager::ClampConfig(AppConfig& cfg) {
+    if (!cfg.gpuAcceleration) cfg.cpuRendering = true;
     cfg.arrowSize        = std::clamp(cfg.arrowSize, 12.0f, 56.0f);
     cfg.trailWidth       = std::clamp(cfg.trailWidth, 3.0f, 32.0f);
     cfg.trailDurationMs  = std::clamp(cfg.trailDurationMs, 60.0f, 600.0f);
@@ -551,6 +554,8 @@ bool ConfigManager::Save() const {
     ofs << "  \"clickPulse\": " << (config_.clickPulse ? "true" : "false") << ",\n";
     ofs << "  \"physicsMotionBlur\": " << (config_.physicsMotionBlur ? "true" : "false") << ",\n";
     ofs << "  \"shakeToLocate\": " << (config_.shakeToLocate ? "true" : "false") << ",\n";
+    ofs << "  \"cpuRendering\": " << (config_.cpuRendering ? "true" : "false") << ",\n";
+    ofs << "  \"gpuAcceleration\": " << (config_.gpuAcceleration ? "true" : "false") << ",\n";
     ofs << "  \"excludeFromCapture\": " << (config_.excludeFromCapture ? "true" : "false") << ",\n";
     ofs << "  \"hardwareCursorMode\": " << (config_.hardwareCursorMode ? "true" : "false") << ",\n";
     ofs << "  \"autoHardwareCursorInRemote\": " << (config_.autoHardwareCursorInRemote ? "true" : "false") << ",\n";

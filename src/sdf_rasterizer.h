@@ -2,6 +2,7 @@
 
 #include "config.h"
 #include "motion_engine.h"
+#include "gpu_tiles.h"
 
 #include <cstdint>
 #include <string>
@@ -24,8 +25,8 @@ struct RasterTarget {
     bool clearBeforeDraw = true;
 };
 
-// Pure C++20 16x16 tile-culled analytical 2D SDF rasterizer matching src/shaders.h 1:1.
-// Zero GPU / D3D11 / DXGI / DComp dependencies; reuses internal tile buffers across frames (0 alloc).
+// The CPU owns binning and the final sparks pass. Live overlays may lend
+// occupied cells to a GPU; previews and hardware cursor baking stay on CPU.
 class SdfRasterizer {
 public:
     SdfRasterizer() = default;
@@ -34,7 +35,11 @@ public:
         const RasterTarget& target,
         const MotionSnapshot& snap,
         const AppConfig& cfg,
-        bool showArrow);
+        bool showArrow,
+        GpuTiles* gpu = nullptr);
+
+    size_t LastGpuTiles() const { return lastGpuTiles_; }
+    size_t LastCpuTiles() const { return lastCpuTiles_; }
 
     const ThemeColors& ResolveThemeCached(const AppConfig& cfg);
 
@@ -73,6 +78,9 @@ private:
     };
 
     std::vector<TileCell> tiles_;
+    std::vector<TileWork> work_;
+    size_t lastGpuTiles_ = 0;
+    size_t lastCpuTiles_ = 0;
     PreparedSeg segs_[MotionEngine::kMaxShaderTrailPoints]{};
 
     bool hasCachedTheme_ = false;

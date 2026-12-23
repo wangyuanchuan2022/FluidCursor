@@ -27,6 +27,7 @@ $sources = @(
     "src\cursor_guard.cpp",
     "src\motion_engine.cpp",
     "src\sdf_rasterizer.cpp",
+    "src\gpu_tiles.cpp",
     "src\d3d_renderer.cpp",
     "src\settings_ui.cpp",
     "src\tray_ui.cpp",
@@ -80,10 +81,14 @@ $batFile = Join-Path $BuildDir "run_build.bat"
 @echo off
 call "$vcvars" >nul 2>&1
 if errorlevel 1 exit /b 1
+cl.exe /nologo /std:c++20 /EHsc /utf-8 /MT /Fobuild\compile_tiles.obj /Febuild\compile_tiles.exe tools\compile_tiles.cpp d3dcompiler.lib
+if errorlevel 1 exit /b 1
+build\compile_tiles.exe > build\gpu_tiles_cs.h
+if errorlevel 1 exit /b 1
 $clCmd
 "@ | Set-Content -Path $batFile -Encoding ASCII
 
-Write-Host "Building FluidCursor (C++20 / Pure CPU Tile-Culled SDF + UpdateLayeredWindow)..." -ForegroundColor Cyan
+Write-Host "Building FluidCursor (C++20 / CPU + optional GPU tiles)..." -ForegroundColor Cyan
 Push-Location $ProjectRoot
 try {
     & cmd.exe /c "build\run_build.bat"
