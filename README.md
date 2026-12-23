@@ -68,6 +68,7 @@ A lightweight, GPU-accelerated Windows desktop cursor overlay built with native 
 | `preset` | `"mist"` | 预设主题：`mist` / `skydive` / `obsidian` / `pure` / `invert`（黑白高反差）/ `custom`（启用下方自定义 HEX 配色） |
 | `cursorStyle` | `"skydive"` | 指针样式：`skydive`（圆角无柄）/ `classic`（经典带柄）/ `osu`（圆环准星）/ `dot`（悬浮光点） |
 | `trailStyle` | `"comet"` | 拖尾风格：`comet`（彗星流光）/ `neon`（霓虹丝带）/ `beads`（osu! 光点）/ `minimal`（极细丝线）/ `fluid`（流体虹彩涡流） |
+| `morphAnimation` | `"grow"` | 变形与恢复动画：`grow`（顺势收展，默认）/ `spin`（经典弧线旋正） |
 | `arrowSize` | `22.0` | 静止指针逻辑尺寸（DIP，自动按各屏幕 DPI 缩放） |
 | `trailWidth` | `10.5` | 拖尾头部直径（DIP） |
 | `trailDurationMs` | `175.0` | 拖尾存留时长（毫秒；在物理运动模糊模式下作为快门曝光倍率基准） |
@@ -84,6 +85,9 @@ A lightweight, GPU-accelerated Windows desktop cursor overlay built with native 
 | `physicsMotionBlur` | `false` | 启用物理运动模糊模式（按真实快门曝光窗口与瞬时速度生成不拖沓的物理运动模糊拖尾） |
 | `shakeToLocate` | `false` | 快速晃动鼠标时平滑放大指针便于在大屏/多屏下快速定位 |
 | `excludeFromCapture` | `false` | 开启后通过 `WDA_EXCLUDEFROMCAPTURE` 在截图与录屏软件中自动隐藏自定义指针图层 |
+| `hardwareCursorMode` | `false` | 开启后全程使用定制 32bpp ARGB 硬件指针（物理 0ms 延迟，尺寸由 `remoteCursorScale` / 设置页「硬件指针缩放」独立控制，特效层仅绘制拖尾与点击波纹） |
+| `autoHardwareCursorInRemote` | `true` | 检测到 Parsec 或 Windows 远程桌面（RDP）串流时自动切换 0 延迟定制硬件指针，远程跟手且永不丢鼠标 |
+| `remoteCursorScale` | `0.55` | 0 延迟硬件指针独立缩放倍率（`0.20` ~ `2.50`，适用于全程硬件模式与远程自动硬件模式），去耦宿主机高分 DPI 并在设置页提供「硬件指针缩放」实时滑块微调 |
 | `enableHotkeys` | `true` | 是否注册全局快捷键（关闭可彻底避免与其他软件快捷键冲突） |
 | `toggleHotkey` | `"Ctrl+Alt+M"` | 暂停 / 恢复特效的全局快捷键（支持 `Ctrl`/`Alt`/`Shift`/`Win` + 字母/数字/`F1`~`F24`） |
 | `settingsHotkey` | `"Ctrl+Alt+S"` | 打开设置面板的全局快捷键 |

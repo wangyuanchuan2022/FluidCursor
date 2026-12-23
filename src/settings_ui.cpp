@@ -27,6 +27,7 @@ enum CtrlId : int {
     IDC_BTN_THEME_FIRST   = 2010, // 2010..2015 (6 theme preview tiles)
     IDC_BTN_CURSOR_FIRST  = 2020, // 2020..2023 (4 cursor preview tiles)
     IDC_BTN_TRAIL_FIRST   = 2030, // 2030..2034 (5 trail preview tiles)
+    IDC_BTN_MORPH_FIRST   = 2036, // 2036..2037 (2 morph animation tiles: Grow / Spin)
 
     IDC_BTN_COLOR_MAIN    = 2040,
     IDC_BTN_COLOR_ACCENT  = 2041,
@@ -41,6 +42,7 @@ enum CtrlId : int {
     IDC_SLD_MORPH_OUT     = 2106,
     IDC_SLD_AUTO_HIDE     = 2107,
     IDC_SLD_TRAIL_NODES   = 2108,
+    IDC_SLD_REMOTE_SCALE  = 2109,
 
     IDC_CHK_PHYSICS_BLUR    = 2200,
     IDC_CHK_SHAKE_LOCATE    = 2201,
@@ -50,6 +52,8 @@ enum CtrlId : int {
     IDC_CHK_ENABLE_HOTKEYS  = 2205,
     IDC_CHK_AUTOSTART       = 2206,
     IDC_CHK_HIDE_TRAY       = 2207,
+    IDC_CHK_HARDWARE_CURSOR = 2208,
+    IDC_CHK_AUTO_REMOTE_HW  = 2209,
     IDC_CHK_EFFECT_FIRST    = 2220,
     IDC_BTN_UIACCESS        = 2210,
 
@@ -426,9 +430,6 @@ void DrawColorWheelIcon(Gdiplus::Graphics& g, float cx, float cy, float r) {
 } // namespace
 
 SettingsUI::SettingsUI() {
-    Gdiplus::GdiplusStartupInput gpIn{};
-    Gdiplus::GdiplusStartup(&gdiplusToken_, &gpIn, nullptr);
-
     const COLORREF defaults[16] = {
         RGB(220, 228, 240), RGB(126, 200, 255), RGB(255, 102, 178), RGB(110, 235, 195),
         RGB(168, 130, 255), RGB(255, 192, 92),  RGB(255, 96, 96),   RGB(34, 38, 48),
@@ -497,6 +498,12 @@ void SettingsUI::ShowOrFocus(
         return;
     }
 
+    // Lazy-initialize GDI+ only when the user actually opens Settings (keeps gdiplus.dll unloaded in background!)
+    if (gdiplusToken_ == 0) {
+        Gdiplus::GdiplusStartupInput gpIn{};
+        Gdiplus::GdiplusStartup(&gdiplusToken_, &gpIn, nullptr);
+    }
+
     INITCOMMONCONTROLSEX icc{};
     icc.dwSize = sizeof(icc);
     icc.dwICC = ICC_BAR_CLASSES | ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES;
@@ -526,7 +533,7 @@ void SettingsUI::ShowOrFocus(
     if (dpi_ < 96) dpi_ = 96;
 
     const int clientW_dip = 560;
-    const int clientH_dip = 682;
+    const int clientH_dip = 717;
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     const DWORD exStyle = WS_EX_APPWINDOW;
 
@@ -611,8 +618,8 @@ void SettingsUI::CreateControls(HWND hwnd) {
     chkEnabled_ = addCtrl(L"BUTTON", L"启用动态变形特效", BS_AUTOCHECKBOX | WS_TABSTOP, 204, 12, 180, 20, IDC_CHK_ENABLED, fontBold_);
     addCtrl(L"STATIC", L"点击图标实时切换", SS_RIGHT, 412, 13, 132, 18, 0, fontRegular_);
 
-    // --- Section 1: Pure Graphical Preview Buttons (Zero dropdowns, zero names on buttons!) ---
-    addCtrl(L"BUTTON", L"外观与高速特效", BS_GROUPBOX, 16, 38, 528, 236, 0, fontBold_);
+    // --- Section 1: Pure Graphical Preview Buttons (Zero dropdowns!) ---
+    addCtrl(L"BUTTON", L"外观与高速特效", BS_GROUPBOX, 16, 38, 528, 266, 0, fontBold_);
 
     // Row 1: Color Themes (6 visual preview buttons, symmetrical 12px inner padding)
     addCtrl(L"STATIC", L"颜色主题", SS_LEFT, 28, 54, 120, 15, 0, fontRegular_);
@@ -638,27 +645,38 @@ void SettingsUI::CreateControls(HWND hwnd) {
         int x = 28 + static_cast<int>(i) * 128;
         btnCursorTiles_[i] = addCtrl(
             L"BUTTON", L"", BS_OWNERDRAW | WS_TABSTOP,
-            x, 154, 120, 36, IDC_BTN_CURSOR_FIRST + static_cast<int>(i), fontRegular_);
+            x, 154, 120, 34, IDC_BTN_CURSOR_FIRST + static_cast<int>(i), fontRegular_);
         AddTooltip(btnCursorTiles_[i], CursorStyleDisplayName(static_cast<CursorStyle>(i)));
     }
 
     // Row 3: Trail Styles (5 visual preview buttons)
-    addCtrl(L"STATIC", L"拖尾样式", SS_LEFT, 28, 195, 120, 15, 0, fontRegular_);
+    addCtrl(L"STATIC", L"拖尾样式", SS_LEFT, 28, 192, 120, 15, 0, fontRegular_);
     for (size_t i = 0; i < kTrailStyleCount; ++i) {
         int x = 28 + static_cast<int>(i) * 102;
         btnTrailTiles_[i] = addCtrl(
             L"BUTTON", L"", BS_OWNERDRAW | WS_TABSTOP,
-            x, 211, 94, 36, IDC_BTN_TRAIL_FIRST + static_cast<int>(i), fontRegular_);
+            x, 208, 94, 34, IDC_BTN_TRAIL_FIRST + static_cast<int>(i), fontRegular_);
         AddTooltip(btnTrailTiles_[i], TrailStyleDisplayName(static_cast<TrailStyle>(i)));
     }
 
-    // Row 4: High-speed visual effect checkboxes (PR #17, #18, #19)
+    // Row 4: Morph & Recovery Animation Style (Grow default vs classic Spin)
+    addCtrl(L"STATIC", L"变形动画", SS_LEFT, 28, 253, 66, 17, 0, fontRegular_);
+    btnMorphTiles_[0] = addCtrl(
+        L"BUTTON", L"", BS_OWNERDRAW | WS_TABSTOP,
+        100, 247, 210, 28, IDC_BTN_MORPH_FIRST + 0, fontRegular_);
+    btnMorphTiles_[1] = addCtrl(
+        L"BUTTON", L"", BS_OWNERDRAW | WS_TABSTOP,
+        322, 247, 210, 28, IDC_BTN_MORPH_FIRST + 1, fontRegular_);
+    AddTooltip(btnMorphTiles_[0], L"顺势收展（默认）：变成轨迹与恢复时保持当前指针形状与朝向，沿轮廓顺势收拢与长出（零旋转）");
+    AddTooltip(btnMorphTiles_[1], L"弧线旋正（经典）：高速时随移动方向偏转，停下时沿曲线弧度旋转回正");
+
+    // Row 5: High-speed visual effect checkboxes (PR #17, #18, #19)
     effects_.clear();
     auto addEffect = [&](const wchar_t* label, bool AppConfig::* flag) {
         const int col = static_cast<int>(effects_.size());
         HWND check = addCtrl(
             L"BUTTON", label, BS_AUTOCHECKBOX | WS_TABSTOP,
-            28 + col * 170, 251, 156, 19, IDC_CHK_EFFECT_FIRST + col, fontRegular_);
+            28 + col * 170, 281, 156, 19, IDC_CHK_EFFECT_FIRST + col, fontRegular_);
         effects_.push_back({ check, flag });
     };
     addEffect(L"速度分级配色", &AppConfig::speedColors);
@@ -666,14 +684,14 @@ void SettingsUI::CreateControls(HWND hwnd) {
     addEffect(L"火花粒子",     &AppConfig::sparkParticles);
 
     // --- Section 2: Feel, Morph & Performance Sliders ---
-    addCtrl(L"BUTTON", L"手感、变形与性能调节（拖动滑块实时预览）", BS_GROUPBOX, 16, 280, 528, 218, 0, fontBold_);
+    addCtrl(L"BUTTON", L"手感、变形与性能调节（拖动滑块实时预览）", BS_GROUPBOX, 16, 310, 528, 209, 0, fontBold_);
 
     auto addSlider = [&](int rowIdx, const wchar_t* label, int id, int minV, int maxV, int page) -> SliderRow {
-        int y = 297 + rowIdx * 22;
-        addCtrl(L"STATIC", label, SS_LEFT, 28, y + 2, 120, 17, 0, fontRegular_);
-        HWND sld = addCtrl(TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 150, y, 288, 21, id, fontRegular_);
+        int y = 326 + rowIdx * 19;
+        addCtrl(L"STATIC", label, SS_LEFT, 28, y + 1, 120, 17, 0, fontRegular_);
+        HWND sld = addCtrl(TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 150, y, 288, 18, id, fontRegular_);
         InitTrackBar(sld, minV, maxV, page);
-        HWND val = addCtrl(L"STATIC", L"", SS_RIGHT, 444, y + 2, 82, 17, 0, fontBold_);
+        HWND val = addCtrl(L"STATIC", L"", SS_RIGHT, 444, y + 1, 82, 17, 0, fontBold_);
         return { sld, val };
     };
 
@@ -686,41 +704,47 @@ void SettingsUI::CreateControls(HWND hwnd) {
     sldMorphOut_     = addSlider(6, L"恢复过渡时长", IDC_SLD_MORPH_OUT,   30, 300, 20);
     sldAutoHide_     = addSlider(7, L"静止自动隐藏", IDC_SLD_AUTO_HIDE,   0,  30,  2);
     sldTrailNodes_   = addSlider(8, L"轨迹精度节点", IDC_SLD_TRAIL_NODES, 12, 128, 8);
+    sldRemoteScale_  = addSlider(9, L"硬件指针缩放", IDC_SLD_REMOTE_SCALE, 20, 250, 10);
+    AddTooltip(sldRemoteScale_.slider, L"独立控制 0 延迟硬件指针（含全程硬件模式与远程自动硬件模式）的尺寸倍率，拖动实时生效（20%–250%，默认 55%）");
 
     // --- Section 3: Interaction, Safety & System Overlay Coverage ---
-    // (Directional recovery & native cursor fusion are enabled by default with options removed.)
-    addCtrl(L"BUTTON", L"交互、快捷键与系统界面覆盖", BS_GROUPBOX, 16, 504, 528, 132, 0, fontBold_);
+    addCtrl(L"BUTTON", L"交互、快捷键与系统界面覆盖", BS_GROUPBOX, 16, 525, 528, 148, 0, fontBold_);
 
-    chkPhysicsBlur_    = addCtrl(L"BUTTON", L"物理运动模糊拖尾（按帧位移）",   BS_AUTOCHECKBOX | WS_TABSTOP, 28,  522, 244, 18, IDC_CHK_PHYSICS_BLUR,    fontRegular_);
-    chkShakeLocate_    = addCtrl(L"BUTTON", L"晃动鼠标放大定位",               BS_AUTOCHECKBOX | WS_TABSTOP, 28,  542, 244, 18, IDC_CHK_SHAKE_LOCATE,    fontRegular_);
-    chkExcludeCapture_ = addCtrl(L"BUTTON", L"截图时自动隐藏指针",             BS_AUTOCHECKBOX | WS_TABSTOP, 28,  562, 244, 18, IDC_CHK_EXCLUDE_CAPTURE, fontRegular_);
-    chkClickPulse_     = addCtrl(L"BUTTON", L"点击微光波纹反馈",               BS_AUTOCHECKBOX | WS_TABSTOP, 28,  582, 244, 18, IDC_CHK_CLICK_PULSE,     fontRegular_);
+    chkPhysicsBlur_    = addCtrl(L"BUTTON", L"物理运动模糊拖尾（按帧位移）",   BS_AUTOCHECKBOX | WS_TABSTOP, 28,  542, 244, 18, IDC_CHK_PHYSICS_BLUR,    fontRegular_);
+    chkShakeLocate_    = addCtrl(L"BUTTON", L"晃动鼠标放大定位",               BS_AUTOCHECKBOX | WS_TABSTOP, 28,  561, 244, 18, IDC_CHK_SHAKE_LOCATE,    fontRegular_);
+    chkExcludeCapture_ = addCtrl(L"BUTTON", L"截图时自动隐藏指针",             BS_AUTOCHECKBOX | WS_TABSTOP, 28,  580, 244, 18, IDC_CHK_EXCLUDE_CAPTURE, fontRegular_);
+    chkClickPulse_     = addCtrl(L"BUTTON", L"点击微光波纹反馈",               BS_AUTOCHECKBOX | WS_TABSTOP, 28,  599, 244, 18, IDC_CHK_CLICK_PULSE,     fontRegular_);
+    chkHardwareCursor_ = addCtrl(L"BUTTON", L"全程 0 延迟硬件指针（仅拖尾）",  BS_AUTOCHECKBOX | WS_TABSTOP, 28,  618, 244, 18, IDC_CHK_HARDWARE_CURSOR, fontRegular_);
 
-    chkFullscreen_     = addCtrl(L"BUTTON", L"全屏自动暂停（浏览器除外）",      BS_AUTOCHECKBOX | WS_TABSTOP, 284, 522, 244, 18, IDC_CHK_FULLSCREEN,      fontRegular_);
-    chkEnableHotkeys_  = addCtrl(L"BUTTON", L"启用全局快捷键",                 BS_AUTOCHECKBOX | WS_TABSTOP, 284, 542, 244, 18, IDC_CHK_ENABLE_HOTKEYS,  fontRegular_);
-    chkAutoStart_      = addCtrl(L"BUTTON", L"开机自动启动",                   BS_AUTOCHECKBOX | WS_TABSTOP, 284, 562, 244, 18, IDC_CHK_AUTOSTART,       fontRegular_);
-    chkHideTray_       = addCtrl(L"BUTTON", L"隐藏托盘图标（再次运行打开设置）", BS_AUTOCHECKBOX | WS_TABSTOP, 284, 582, 244, 18, IDC_CHK_HIDE_TRAY,       fontRegular_);
+    chkFullscreen_     = addCtrl(L"BUTTON", L"全屏自动暂停（浏览器除外）",      BS_AUTOCHECKBOX | WS_TABSTOP, 284, 542, 244, 18, IDC_CHK_FULLSCREEN,      fontRegular_);
+    chkEnableHotkeys_  = addCtrl(L"BUTTON", L"启用全局快捷键",                 BS_AUTOCHECKBOX | WS_TABSTOP, 284, 561, 244, 18, IDC_CHK_ENABLE_HOTKEYS,  fontRegular_);
+    chkAutoStart_      = addCtrl(L"BUTTON", L"开机自动启动",                   BS_AUTOCHECKBOX | WS_TABSTOP, 284, 580, 244, 18, IDC_CHK_AUTOSTART,       fontRegular_);
+    chkHideTray_       = addCtrl(L"BUTTON", L"隐藏托盘图标（再次运行打开设置）", BS_AUTOCHECKBOX | WS_TABSTOP, 284, 599, 244, 18, IDC_CHK_HIDE_TRAY,       fontRegular_);
+    chkAutoRemoteHw_   = addCtrl(L"BUTTON", L"远程自动 0 延迟（Parsec/RDP）",  BS_AUTOCHECKBOX | WS_TABSTOP, 284, 618, 244, 18, IDC_CHK_AUTO_REMOTE_HW,  fontRegular_);
 
     AddTooltip(chkEnableHotkeys_, L"关闭后释放 Ctrl+Alt+M 与 Ctrl+Alt+S，也可在 config.json 自定义按键");
     AddTooltip(chkExcludeCapture_, L"启用后截屏/录屏软件将不捕获自定义指针图层");
     AddTooltip(chkShakeLocate_, L"快速左右晃动鼠标时自动平滑放大指针便于定位");
+    AddTooltip(chkHardwareCursor_, L"使用定制硬件光标实现物理 0ms 延迟，尺寸由上方「硬件指针缩放」独立控制，特效层仅绘制流光拖尾与点击波纹");
+    AddTooltip(chkAutoRemoteHw_, L"检测到 Parsec 或 Windows 远程桌面串流时自动切换 0 延迟硬件指针，远程跟手且永不丢指针");
 
     btnUIAccess_ = addCtrl(
         L"BUTTON", L"一键启用系统界面覆盖（覆盖开始菜单 / 控制栏 / 系统输入法）",
-        BS_PUSHBUTTON | WS_TABSTOP, 28, 604, 498, 25, IDC_BTN_UIACCESS, fontBold_);
+        BS_PUSHBUTTON | WS_TABSTOP, 28, 641, 498, 24, IDC_BTN_UIACCESS, fontBold_);
 
     // --- Footer Action Buttons ---
-    addCtrl(L"BUTTON", L"恢复默认", BS_PUSHBUTTON | WS_TABSTOP,    16,  644, 78, 28, IDC_BTN_RESET,         fontRegular_);
-    addCtrl(L"BUTTON", L"打开 JSON", BS_PUSHBUTTON | WS_TABSTOP,   100, 644, 84, 28, IDC_BTN_OPEN_JSON,     fontRegular_);
-    addCtrl(L"BUTTON", L"重置光标", BS_PUSHBUTTON | WS_TABSTOP,    190, 644, 80, 28, IDC_BTN_RESTORE_CUR,   fontRegular_);
-    addCtrl(L"BUTTON", L"检查更新", BS_PUSHBUTTON | WS_TABSTOP,    276, 644, 80, 28, IDC_BTN_CHECK_UPDATES, fontRegular_);
-    addCtrl(L"BUTTON", L"关闭",     BS_DEFPUSHBUTTON | WS_TABSTOP, 462, 644, 82, 28, IDC_BTN_CLOSE,         fontBold_);
+    addCtrl(L"BUTTON", L"恢复默认", BS_PUSHBUTTON | WS_TABSTOP,    16,  681, 78, 28, IDC_BTN_RESET,         fontRegular_);
+    addCtrl(L"BUTTON", L"打开 JSON", BS_PUSHBUTTON | WS_TABSTOP,   100, 681, 84, 28, IDC_BTN_OPEN_JSON,     fontRegular_);
+    addCtrl(L"BUTTON", L"重置光标", BS_PUSHBUTTON | WS_TABSTOP,    190, 681, 80, 28, IDC_BTN_RESTORE_CUR,   fontRegular_);
+    addCtrl(L"BUTTON", L"检查更新", BS_PUSHBUTTON | WS_TABSTOP,    276, 681, 80, 28, IDC_BTN_CHECK_UPDATES, fontRegular_);
+    addCtrl(L"BUTTON", L"关闭",     BS_DEFPUSHBUTTON | WS_TABSTOP, 462, 681, 82, 28, IDC_BTN_CLOSE,         fontBold_);
 }
 
 void SettingsUI::InvalidatePreviewButtons() {
     for (HWND h : btnThemeTiles_)  if (h) InvalidateRect(h, nullptr, FALSE);
     for (HWND h : btnCursorTiles_) if (h) InvalidateRect(h, nullptr, FALSE);
     for (HWND h : btnTrailTiles_)  if (h) InvalidateRect(h, nullptr, FALSE);
+    for (HWND h : btnMorphTiles_)  if (h) InvalidateRect(h, nullptr, FALSE);
     if (btnColorMain_)   InvalidateRect(btnColorMain_, nullptr, FALSE);
     if (btnColorAccent_) InvalidateRect(btnColorAccent_, nullptr, FALSE);
     if (btnColorTrail_)  InvalidateRect(btnColorTrail_, nullptr, FALSE);
@@ -744,15 +768,18 @@ void SettingsUI::PopulateFromState() {
     SetTrackPos(sldMorphOut_.slider, static_cast<int>(std::lround(currentCfg_.morphOutMs)));
     SetTrackPos(sldAutoHide_.slider, static_cast<int>(std::lround(std::min(currentCfg_.autoHideDelaySec, 30.0f))));
     SetTrackPos(sldTrailNodes_.slider, std::clamp(currentCfg_.maxTrailNodes, 12, 128));
+    SetTrackPos(sldRemoteScale_.slider, std::clamp(static_cast<int>(std::lround(currentCfg_.remoteCursorScale * 100.0f)), 20, 250));
 
     SetCheck(chkPhysicsBlur_, currentCfg_.physicsMotionBlur);
     SetCheck(chkShakeLocate_, currentCfg_.shakeToLocate);
     SetCheck(chkExcludeCapture_, currentCfg_.excludeFromCapture);
     SetCheck(chkClickPulse_, currentCfg_.clickPulse);
+    SetCheck(chkHardwareCursor_, currentCfg_.hardwareCursorMode);
     SetCheck(chkFullscreen_, currentCfg_.pauseInFullscreen);
     SetCheck(chkEnableHotkeys_, currentCfg_.enableHotkeys);
     SetCheck(chkAutoStart_, currentAutoStart_);
     SetCheck(chkHideTray_, currentCfg_.hideTrayIcon);
+    SetCheck(chkAutoRemoteHw_, currentCfg_.autoHardwareCursorInRemote);
 
     if (chkEnableHotkeys_) {
         std::wstring hkLabel = L"启用全局快捷键";
@@ -819,6 +846,9 @@ void SettingsUI::UpdateSliderValueLabels() {
 
     std::swprintf(buf, 64, L"%d 节点", currentCfg_.maxTrailNodes);
     SetWindowTextW(sldTrailNodes_.valLabel, buf);
+
+    std::swprintf(buf, 64, L"%.0f%%", currentCfg_.remoteCursorScale * 100.0f);
+    SetWindowTextW(sldRemoteScale_.valLabel, buf);
 }
 
 void SettingsUI::ReadControlsAndNotify(bool saveToDisk) {
@@ -834,14 +864,17 @@ void SettingsUI::ReadControlsAndNotify(bool saveToDisk) {
     currentCfg_.morphOutMs       = static_cast<float>(GetTrackPos(sldMorphOut_.slider));
     currentCfg_.autoHideDelaySec = static_cast<float>(GetTrackPos(sldAutoHide_.slider));
     currentCfg_.maxTrailNodes    = GetTrackPos(sldTrailNodes_.slider);
+    currentCfg_.remoteCursorScale = static_cast<float>(GetTrackPos(sldRemoteScale_.slider)) / 100.0f;
 
     currentCfg_.physicsMotionBlur  = GetCheck(chkPhysicsBlur_);
     currentCfg_.shakeToLocate      = GetCheck(chkShakeLocate_);
     currentCfg_.excludeFromCapture = GetCheck(chkExcludeCapture_);
     currentCfg_.clickPulse         = GetCheck(chkClickPulse_);
+    currentCfg_.hardwareCursorMode = GetCheck(chkHardwareCursor_);
     currentCfg_.pauseInFullscreen  = GetCheck(chkFullscreen_);
     currentCfg_.enableHotkeys      = GetCheck(chkEnableHotkeys_);
     currentCfg_.hideTrayIcon       = GetCheck(chkHideTray_);
+    currentCfg_.autoHardwareCursorInRemote = GetCheck(chkAutoRemoteHw_);
     currentCfg_.hideSystemArrow    = true;
     currentCfg_.directionalRecovery = true;
 
@@ -963,10 +996,12 @@ void SettingsUI::DrawPreviewTile(const DRAWITEMSTRUCT* dis) {
     bool isThemeTile = (id >= IDC_BTN_THEME_FIRST && id < IDC_BTN_THEME_FIRST + static_cast<int>(kThemeCount));
     bool isCursorTile = (id >= IDC_BTN_CURSOR_FIRST && id < IDC_BTN_CURSOR_FIRST + static_cast<int>(kCursorStyleCount));
     bool isTrailTile = (id >= IDC_BTN_TRAIL_FIRST && id < IDC_BTN_TRAIL_FIRST + static_cast<int>(kTrailStyleCount));
+    bool isMorphTile = (id >= IDC_BTN_MORPH_FIRST && id < IDC_BTN_MORPH_FIRST + static_cast<int>(kMorphAnimCount));
 
     ThemePreset tilePreset = currentCfg_.preset;
     CursorStyle tileCursor = currentCfg_.cursorStyle;
     TrailStyle  tileTrail  = currentCfg_.trailStyle;
+    MorphAnimStyle tileMorph = currentCfg_.morphAnimation;
 
     if (isThemeTile) {
         tilePreset = kThemeOrder[id - IDC_BTN_THEME_FIRST];
@@ -977,6 +1012,9 @@ void SettingsUI::DrawPreviewTile(const DRAWITEMSTRUCT* dis) {
     } else if (isTrailTile) {
         tileTrail = static_cast<TrailStyle>(id - IDC_BTN_TRAIL_FIRST);
         selected = (currentCfg_.trailStyle == tileTrail);
+    } else if (isMorphTile) {
+        tileMorph = static_cast<MorphAnimStyle>(id - IDC_BTN_MORPH_FIRST);
+        selected = (currentCfg_.morphAnimation == tileMorph);
     }
 
     AppConfig previewCfg = currentCfg_;
@@ -995,7 +1033,7 @@ void SettingsUI::DrawPreviewTile(const DRAWITEMSTRUCT* dis) {
     if (tilePreset == ThemePreset::Obsidian) {
         Gdiplus::SolidBrush lightBg(Gdiplus::Color(255, 242, 245, 250));
         g.FillPath(&lightBg, &cardPath);
-    } else if (tilePreset == ThemePreset::Invert) {
+    } else if (tilePreset == ThemePreset::Invert && !isMorphTile) {
         // Diagonal 50/50 dark & light split clearly showing dual-polarity readability!
         Gdiplus::SolidBrush darkBg(Gdiplus::Color(255, 23, 27, 35));
         g.FillRectangle(&darkBg, 0.0f, 0.0f, fw, fh);
@@ -1050,6 +1088,41 @@ void SettingsUI::DrawPreviewTile(const DRAWITEMSTRUCT* dis) {
     } else if (isTrailTile) {
         // Expressive full-width curved trail preview
         DrawMiniTrailCurve(g, tileTrail, theme, fw * 0.14f, fh * 0.68f, fw * 0.84f, fh * 0.34f, 4.4f * scale);
+    } else if (isMorphTile) {
+        // Compact vector icon on left + crisp label on right
+        const float iconCx = 24.0f * scale;
+        const float iconCy = fh * 0.50f;
+        if (tileMorph == MorphAnimStyle::Grow) {
+            // Growing arrow sequence along fixed rest angle (zero spin)
+            Gdiplus::SolidBrush dotBr(ToGpColor(theme.trailCore, 0.85f));
+            float r0 = 2.6f * scale;
+            g.FillEllipse(&dotBr, iconCx - 9.0f * scale - r0, iconCy - 5.0f * scale - r0, r0 * 2.0f, r0 * 2.0f);
+            Gdiplus::Pen growPen(ToGpColor(theme.trailEdge, 0.90f), 1.4f * scale);
+            growPen.SetDashStyle(Gdiplus::DashStyleDot);
+            g.DrawLine(&growPen, iconCx - 6.0f * scale, iconCy - 3.0f * scale, iconCx + 5.0f * scale, iconCy + 4.0f * scale);
+            DrawMiniCursorShape(g, CursorStyle::Skydive, theme, iconCx + 3.0f * scale, iconCy + 1.0f * scale, 13.5f * scale);
+        } else {
+            // Classic curved spin arc + tilted arrow
+            Gdiplus::Pen arcPen(ToGpColor(theme.trailCore, 0.92f), 1.7f * scale);
+            arcPen.SetStartCap(Gdiplus::LineCapRound);
+            arcPen.SetEndCap(Gdiplus::LineCapArrowAnchor);
+            float ar = 8.5f * scale;
+            g.DrawArc(&arcPen, iconCx - ar, iconCy - ar, ar * 2.0f, ar * 2.0f, 155.0f, 230.0f);
+            DrawMiniCursorShape(g, CursorStyle::Skydive, theme, iconCx + 1.5f * scale, iconCy + 0.5f * scale, 11.5f * scale);
+        }
+
+        const bool lightCard = (tilePreset == ThemePreset::Obsidian);
+        Gdiplus::SolidBrush txtBr(lightCard ? Gdiplus::Color(255, 24, 32, 48) : Gdiplus::Color(255, 238, 244, 255));
+        Gdiplus::Font gpFont(L"Microsoft YaHei UI", 8.8f * scale, selected ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+        Gdiplus::StringFormat sf;
+        sf.SetAlignment(Gdiplus::StringAlignmentNear);
+        sf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+        sf.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+        sf.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+        const wchar_t* label = (tileMorph == MorphAnimStyle::Grow) ? L"顺势收展（默认）" : L"弧线旋正（经典）";
+        Gdiplus::RectF txtRect(44.0f * scale, 0.0f, fw - 60.0f * scale, fh);
+        g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+        g.DrawString(label, -1, &gpFont, txtRect, &sf, &txtBr);
     }
 
     if (pressed) {
@@ -1135,7 +1208,8 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         if ((id >= IDC_BTN_THEME_FIRST  && id < IDC_BTN_THEME_FIRST  + static_cast<int>(kThemeCount)) ||
             (id >= IDC_BTN_CURSOR_FIRST && id < IDC_BTN_CURSOR_FIRST + static_cast<int>(kCursorStyleCount)) ||
-            (id >= IDC_BTN_TRAIL_FIRST  && id < IDC_BTN_TRAIL_FIRST  + static_cast<int>(kTrailStyleCount))) {
+            (id >= IDC_BTN_TRAIL_FIRST  && id < IDC_BTN_TRAIL_FIRST  + static_cast<int>(kTrailStyleCount)) ||
+            (id >= IDC_BTN_MORPH_FIRST  && id < IDC_BTN_MORPH_FIRST  + static_cast<int>(kMorphAnimCount))) {
             DrawPreviewTile(dis);
             return TRUE;
         }
@@ -1174,6 +1248,12 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (callbacks_.onConfigChanged) callbacks_.onConfigChanged(currentCfg_, true);
             return 0;
         }
+        if (code == BN_CLICKED && id >= IDC_BTN_MORPH_FIRST && id < IDC_BTN_MORPH_FIRST + static_cast<int>(kMorphAnimCount)) {
+            currentCfg_.morphAnimation = static_cast<MorphAnimStyle>(id - IDC_BTN_MORPH_FIRST);
+            InvalidatePreviewButtons();
+            if (callbacks_.onConfigChanged) callbacks_.onConfigChanged(currentCfg_, true);
+            return 0;
+        }
 
         const size_t effectIndex = static_cast<size_t>(id - IDC_CHK_EFFECT_FIRST);
         if (code == BN_CLICKED && effectIndex < effects_.size()) {
@@ -1193,8 +1273,8 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         if ((id == IDC_CHK_PHYSICS_BLUR || id == IDC_CHK_SHAKE_LOCATE || id == IDC_CHK_EXCLUDE_CAPTURE ||
-             id == IDC_CHK_CLICK_PULSE || id == IDC_CHK_FULLSCREEN || id == IDC_CHK_ENABLE_HOTKEYS ||
-             id == IDC_CHK_HIDE_TRAY) && code == BN_CLICKED) {
+             id == IDC_CHK_CLICK_PULSE || id == IDC_CHK_HARDWARE_CURSOR || id == IDC_CHK_FULLSCREEN ||
+             id == IDC_CHK_ENABLE_HOTKEYS || id == IDC_CHK_HIDE_TRAY || id == IDC_CHK_AUTO_REMOTE_HW) && code == BN_CLICKED) {
             ReadControlsAndNotify(true);
             return 0;
         }

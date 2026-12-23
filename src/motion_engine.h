@@ -91,6 +91,15 @@ public:
     void OnMouseButton(bool down, float x, float y, double nowSec);
 
     // Advance physics, velocity/displacement morph, CW/CCW recovery, auto-hide fade, and cross-shape morphing
+    // Zero-allocation hot path: reuses outSnap's existing trail/sparks vector capacity across frames.
+    void StepInto(
+        double nowSec,
+        float dpiScale,
+        const AppConfig& cfg,
+        bool showCursorShape,
+        CursorShape targetShape,
+        MotionSnapshot& outSnap);
+
     MotionSnapshot Step(
         double nowSec,
         float dpiScale,
@@ -111,6 +120,12 @@ private:
         double t;
     };
 
+    struct ActivePt {
+        float x;
+        float y;
+        float u;
+    };
+
     static float SmoothStep(float edge0, float edge1, float x);
     static float WrapAngleDelta(float target, float current);
     static float LerpAngle(float a, float b, float t);
@@ -127,6 +142,9 @@ private:
 
     std::deque<RawSample> speedWindow_;
     std::deque<ControlPoint> pathPoints_;
+    mutable std::vector<ActivePt> trailPtsBuf_;
+    mutable std::vector<ActivePt> trailDenseBuf_;
+    mutable std::vector<float> trailCumLenBuf_;
 
     struct Spark {
         float x, y, vx, vy; // Initial position and velocity in physical pixels

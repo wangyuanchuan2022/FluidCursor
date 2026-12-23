@@ -248,6 +248,28 @@ TrailStyle ParseTrailStyleKey(const std::string& key) {
     return TrailStyle::Comet;
 }
 
+const wchar_t* MorphAnimStyleDisplayName(MorphAnimStyle style) {
+    switch (style) {
+    case MorphAnimStyle::Grow: return L"顺势收展（保持形状）";
+    case MorphAnimStyle::Spin: return L"弧线旋正（经典旋转）";
+    }
+    return L"顺势收展（保持形状）";
+}
+
+std::string MorphAnimStyleKeyName(MorphAnimStyle style) {
+    switch (style) {
+    case MorphAnimStyle::Grow: return "grow";
+    case MorphAnimStyle::Spin: return "spin";
+    }
+    return "grow";
+}
+
+MorphAnimStyle ParseMorphAnimStyleKey(const std::string& key) {
+    std::string k = ToLower(Trim(key));
+    if (k == "spin" || k == "rotate" || k == "classic") return MorphAnimStyle::Spin;
+    return MorphAnimStyle::Grow;
+}
+
 ThemeColors AppConfig::ResolveTheme() const {
     ThemeColors t{};
     switch (preset) {
@@ -385,6 +407,12 @@ bool ConfigManager::Load() {
     if (ExtractJsonString(content, "trailStyle", sVal)) {
         config_.trailStyle = ParseTrailStyleKey(sVal);
     }
+    if (ExtractJsonString(content, "morphAnimation", sVal) ||
+        ExtractJsonString(content, "recoveryStyle", sVal)) {
+        config_.morphAnimation = ParseMorphAnimStyleKey(sVal);
+    } else {
+        config_.morphAnimation = MorphAnimStyle::Grow;
+    }
     ExtractJsonFloat(content, "arrowSize", config_.arrowSize);
     ExtractJsonFloat(content, "trailWidth", config_.trailWidth);
     ExtractJsonFloat(content, "trailDurationMs", config_.trailDurationMs);
@@ -401,6 +429,9 @@ bool ConfigManager::Load() {
     ExtractJsonBool(content, "physicsMotionBlur", config_.physicsMotionBlur);
     ExtractJsonBool(content, "shakeToLocate", config_.shakeToLocate);
     ExtractJsonBool(content, "excludeFromCapture", config_.excludeFromCapture);
+    ExtractJsonBool(content, "hardwareCursorMode", config_.hardwareCursorMode);
+    ExtractJsonBool(content, "autoHardwareCursorInRemote", config_.autoHardwareCursorInRemote);
+    ExtractJsonFloat(content, "remoteCursorScale", config_.remoteCursorScale);
     ExtractJsonBool(content, "enableHotkeys", config_.enableHotkeys);
     ExtractJsonString(content, "toggleHotkey", config_.toggleHotkey);
     ExtractJsonString(content, "settingsHotkey", config_.settingsHotkey);
@@ -436,6 +467,7 @@ void ConfigManager::ClampConfig(AppConfig& cfg) {
     cfg.glowStrength     = std::clamp(cfg.glowStrength, 0.0f, 1.0f);
     cfg.autoHideDelaySec = std::clamp(cfg.autoHideDelaySec, 0.0f, 300.0f);
     cfg.maxTrailNodes    = std::clamp(cfg.maxTrailNodes, 12, 128);
+    cfg.remoteCursorScale = std::clamp(cfg.remoteCursorScale, 0.20f, 2.50f);
     cfg.hideSystemArrow = true;
     cfg.directionalRecovery = true;
 }
@@ -503,6 +535,7 @@ bool ConfigManager::Save() const {
     ofs << "  \"preset\": \"" << PresetKeyName(config_.preset) << "\",\n";
     ofs << "  \"cursorStyle\": \"" << CursorStyleKeyName(config_.cursorStyle) << "\",\n";
     ofs << "  \"trailStyle\": \"" << TrailStyleKeyName(config_.trailStyle) << "\",\n";
+    ofs << "  \"morphAnimation\": \"" << MorphAnimStyleKeyName(config_.morphAnimation) << "\",\n";
     ofs << "  \"arrowSize\": " << config_.arrowSize << ",\n";
     ofs << "  \"trailWidth\": " << config_.trailWidth << ",\n";
     ofs << "  \"trailDurationMs\": " << config_.trailDurationMs << ",\n";
@@ -519,6 +552,9 @@ bool ConfigManager::Save() const {
     ofs << "  \"physicsMotionBlur\": " << (config_.physicsMotionBlur ? "true" : "false") << ",\n";
     ofs << "  \"shakeToLocate\": " << (config_.shakeToLocate ? "true" : "false") << ",\n";
     ofs << "  \"excludeFromCapture\": " << (config_.excludeFromCapture ? "true" : "false") << ",\n";
+    ofs << "  \"hardwareCursorMode\": " << (config_.hardwareCursorMode ? "true" : "false") << ",\n";
+    ofs << "  \"autoHardwareCursorInRemote\": " << (config_.autoHardwareCursorInRemote ? "true" : "false") << ",\n";
+    ofs << "  \"remoteCursorScale\": " << config_.remoteCursorScale << ",\n";
     ofs << "  \"enableHotkeys\": " << (config_.enableHotkeys ? "true" : "false") << ",\n";
     ofs << "  \"toggleHotkey\": \"" << config_.toggleHotkey << "\",\n";
     ofs << "  \"settingsHotkey\": \"" << config_.settingsHotkey << "\",\n";
@@ -544,9 +580,11 @@ bool ConfigManager::PollHotReload() {
     FILETIME ft{};
     if (!GetFileLastWriteTime(path_, ft)) return false;
     if (!hasWriteTime_ || CompareFileTime(&ft, &lastWriteTime_) != 0) {
-        lastWriteTime_ = ft;
-        hasWriteTime_ = true;
-        return Load();
+        if (Load()) {
+            lastWriteTime_ = ft;
+            hasWriteTime_ = true;
+            return true;
+        }
     }
     return false;
 }
@@ -565,6 +603,12 @@ void ConfigManager::SetCursorStyle(CursorStyle style) {
 
 void ConfigManager::SetTrailStyle(TrailStyle style) {
     config_.trailStyle = style;
+    Save();
+    TouchWriteTime();
+}
+
+void ConfigManager::SetMorphAnimation(MorphAnimStyle style) {
+    config_.morphAnimation = style;
     Save();
     TouchWriteTime();
 }

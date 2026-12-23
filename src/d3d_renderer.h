@@ -2,69 +2,74 @@
 
 #include "config.h"
 #include "motion_engine.h"
+#include "sdf_rasterizer.h"
 
 #include <Windows.h>
-#include <d3d11_1.h>
-#include <dxgi1_3.h>
-#include <dcomp.h>
-#include <wrl/client.h>
 
+#include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace fc {
 
-// Overlay window descriptor created & owned strictly by the main UI message-pump thread
-struct MonitorWindowDesc {
+struct MonitorDesc {
     HMONITOR hMonitor = nullptr;
-    RECT bounds{};           // Physical virtual screen coordinates (inset 1px on auto-hide taskbar edge if active)
-    float dpiScale = 1.0f;
-    float refreshHz = 60.0f; // Native display refresh rate (e.g. 160Hz, 240Hz, 60Hz)
-    HWND hwnd = nullptr;     // Owned by main UI thread (never created/destroyed on render thread)
-};
-
-struct MonitorOverlay {
-    HMONITOR hMonitor = nullptr;
-    RECT bounds{};
+    RECT bounds{};           // Physical virtual screen coordinates (inset 1px on auto-hide taskbar/bottom edge)
+    RECT rawBounds{};        // Full physical monitor bounds
     float dpiScale = 1.0f;
     float refreshHz = 60.0f;
-    HWND hwnd = nullptr;
-
-    Microsoft::WRL::ComPtr<IDXGISwapChain1> swapChain;
-    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
-    Microsoft::WRL::ComPtr<IDCompositionTarget> dcompTarget;
-    Microsoft::WRL::ComPtr<IDCompositionVisual> dcompVisual;
-    HANDLE frameWaitable = nullptr;
-
-    bool hasDrawnContent = false;
 };
 
+struct HardwareCursorBakeMetrics {
+    int dim = 128;
+    POINT hotspot{ 0, 0 };
+    float appliedScale = 1.0f;
+};
+
+// Pure CPU 16x16 tile-culled SDF + movable WS_EX_LAYERED (UpdateLayeredWindow) renderer.
+// Uses 1 overlay HWND for everyday motion and lazily partitions giant 4K sweeps into up to 8
+// strictly disjoint tight strip windows sharing a single <=4 MiB DIBSection (0 clipping, 0 seams, <15 MB Commit).
 class D3DRenderer {
 public:
+    static constexpr int kMaxDibPixels      = 1048576; // 4.0 MiB hard single-DIB Commit ceiling
+    static constexpr int kMaxDibSide        = 4096;    // Supports full 4K horizontal/vertical strips
+    static constexpr int kBaseDibSide       = 256;     // Idle/everyday pooled DIB dimension (256 KB)
+    static constexpr int kMaxOverlayWindows = 8;       // Covers full 4K (3840x2160) with <=4 MiB/tile
+
     D3DRenderer();
     ~D3DRenderer();
 
-    // --- Main-thread HWND lifecycle helpers (keeps overlay windows 100% responsive!) ---
-    static bool RegisterOverlayClass(HINSTANCE hInstance);
-    static std::vector<MonitorWindowDesc> CreateOverlayWindows(HINSTANCE hInstance, bool excludeFromCapture = false);
-    static void ApplyCaptureExclusion(const std::vector<MonitorWindowDesc>& windows, bool excludeFromCapture);
-    static void RefreshOverlayTopmost(const std::vector<MonitorWindowDesc>& windows);
-    static void DestroyOverlayWindows(std::vector<MonitorWindowDesc>& windows);
+    // Pure geometry helper: partitions snap's clamped dirty region into strictly disjoint,
+    // non-overlapping screen-space RECTs (each <= maxTilePixels) with zero trail clipping.
+    static std::vector<RECT> ComputeDisjointOverlayTiles(
+        const MotionSnapshot& snap,
+        const AppConfig& cfg,
+        bool showArrow,
+        const RECT& clampBounds,
+        int maxTilePixels = kMaxDibPixels,
+        int maxTileSide = kMaxDibSide,
+        int maxTiles = kMaxOverlayWindows);
 
-    // --- Render-thread D3D11 + DirectComposition GPU lifecycle (owns ZERO HWNDs) ---
+    // Headless initialization (does NOT create any HWND; used by offline --render-* CLI & unit tests)
     bool InitializeDeviceOnly();
+
+    // Render-thread live overlay window lifecycle (overlay HWND strictly owned by render thread)
+    bool InitializeOverlayWindow(HINSTANCE hInstance, bool excludeFromCapture = false);
+    void DestroyOverlayWindow();
     void Shutdown();
 
-    // Bind/unbind per-monitor swap chains & DirectComposition targets to main-thread HWNDs
-    bool AttachMonitors(const std::vector<MonitorWindowDesc>& windows);
-    void DetachMonitors();
+    // Refresh monitor DPI/refresh/bounds cache (call on display/DPI/workarea change on render thread)
+    void RefreshMonitorCache();
 
-    // Recover automatically if GPU device was removed/reset (e.g. driver TDR / display change)
-    bool HandleDeviceLostIfNeeded(const std::vector<MonitorWindowDesc>& windows);
-    bool NeedsDeviceReset() const { return deviceLost_; }
+    // Render-thread window policy updates (zero cross-thread Win32k contention)
+    void SetCaptureExclusion(bool excludeFromCapture);
+    void RefreshOverlayTopmost();
 
-    // Render one frame across all monitors that overlap the active motion bounds.
-    // Returns false if skipped due to low-end GPU backpressure (keeps latency strictly <= 1 frame!).
+    // Shrink pooled DIBSection back to 256x256 (256 KB) when idle
+    void TrimIdleMemory();
+
+    // Render one frame directly into pooled 32bpp premultiplied DIBSection and commit via UpdateLayeredWindow.
     bool RenderFrame(
         const MotionSnapshot& snap,
         const AppConfig& cfg,
@@ -72,68 +77,83 @@ public:
         bool visible,
         bool forceSubmit = false);
 
+    // CPU-synthesize all 16 standard Windows system cursor slots (Arrow..Person) as 32bpp Straight-Alpha
+    // ARGB hardware HCURSOR handles using the exact same SDF engine for physical 0.0ms latency.
+    bool BuildCustomHardwareCursors(
+        const AppConfig& cfg,
+        float dpiScale,
+        std::array<HCURSOR, 16>& outCursors,
+        std::array<POINT, 16>& outHotspots,
+        std::array<HardwareCursorBakeMetrics, 16>* outMetrics = nullptr,
+        const std::wstring* debugPreviewPngPath = nullptr);
+
     // Query DPI scale and native refresh rate of the monitor containing point
     float GetDpiScaleAt(POINT pt) const;
     float GetRefreshHzAt(POINT pt) const;
 
-    // Retrieve attached overlay HWNDs (for Z-order occlusion checks)
-    std::vector<HWND> GetOverlayWindows() const;
+    // Retrieve active overlay HWNDs (for Z-order occlusion checks)
+    const std::vector<HWND>& GetOverlayWindows() const { return overlayHwnds_; }
 
-    // Offline GPU verification: renders multi-stage velocity morph & multi-shape/style showcase PNGs
+    // Offline visual verification sheets (pure CPU SDF -> WIC PNG)
     bool RenderVerificationSheet(const std::wstring& outPngPath, const AppConfig& cfg);
     bool RenderShapesShowcase(const std::wstring& outPngPath, const AppConfig& cfg);
+    bool RenderRecoveryShowcase(const std::wstring& outPngPath, const AppConfig& cfg);
+
+    // Direct access for unit-test benchmarking
+    SdfRasterizer& Rasterizer() { return rasterizer_; }
 
 private:
-    struct alignas(16) FrameCBData {
-        float viewportOriginSize[4];
-        float quadCorners01[4];
-        float quadCorners23[4];
-        float trailBounds[4];
-        float headState[4];
-        float geomParams[4];
-        float clickState[4];
-        float styleParams[4];
-        float shapeState[4];
-        float variantParams[4];
-        float arrowFillColor[4];
-        float arrowRimColor[4];
-        float arrowShadowColor[4];
-        float trailCoreColor[4];
-        float trailEdgeColor[4];
-        float slashParams[4];
-        float trailNodes[MotionEngine::kMaxShaderTrailPoints][4];
-        float sparkSegments[MotionEngine::kMaxSparks][4];
-        float sparkStyles[MotionEngine::kMaxSparks][4];
-    };
-
     static LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    static bool RegisterOverlayClass(HINSTANCE hInstance);
 
-    bool CreateDeviceAndPipeline();
-    bool AttachMonitor(const MonitorWindowDesc& desc);
-    void FillConstantBuffer(
-        FrameCBData& cb,
-        float originX,
-        float originY,
-        float width,
-        float height,
-        const MotionSnapshot& snap,
-        const AppConfig& cfg,
-        bool showArrow) const;
+    HWND CreateSingleOverlayWindow();
+    bool EnsureOverlayWindowCount(size_t count);
+    bool EnsureDibCapacity(int reqW, int reqH);
+    void ReleaseDib();
+    void SubmitTransparentOneByOne(size_t windowIdx);
+    void SubmitAllTransparent();
 
-    Microsoft::WRL::ComPtr<IDXGIFactory2> dxgiFactory_;
-    Microsoft::WRL::ComPtr<ID3D11Device> device_;
-    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
-    Microsoft::WRL::ComPtr<IDCompositionDevice> dcompDevice_;
-    Microsoft::WRL::ComPtr<ID3DBlob> vsBlob_;
-    Microsoft::WRL::ComPtr<ID3DBlob> psBlob_;
-    Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
-    Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> frameCB_;
-    Microsoft::WRL::ComPtr<ID3D11BlendState> blendState_;
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState> rastState_;
+    SdfRasterizer rasterizer_;
+    std::vector<MonitorDesc> monitors_;
+    RECT virtualBounds_{ 0, 0, 1920, 1080 };
 
-    std::vector<MonitorOverlay> monitors_;
-    bool deviceLost_ = false;
+    HINSTANCE hInstance_ = nullptr;
+    std::vector<HWND> overlayHwnds_;
+    std::vector<bool> overlayHasContent_;
+    std::vector<bool> overlayCommittedBlank_;
+    HDC screenDC_ = nullptr;
+    HDC memDC_ = nullptr;
+    HBITMAP dibBitmap_ = nullptr;
+    HGDIOBJ oldBitmap_ = nullptr;
+    uint8_t* dibBits_ = nullptr;
+    int dibW_ = 0;
+    int dibH_ = 0;
+
+    bool excludeFromCapture_ = false;
+    ULONGLONG smallDemandSinceMs_ = 0;
+
+    // Fast move-only cache: when slow-moving a static resting cursor (morph==0, no trail/sparks/click),
+    // the rendered DIB is 100% pixel-identical; UpdateLayeredWindow moves pptDst alone in ~20 us!
+    struct StaticBitmapKey {
+        bool valid = false;
+        int currShape = -1;
+        CursorStyle cursorStyle = CursorStyle::Skydive;
+        TrailStyle trailStyle = TrailStyle::Comet;
+        ThemePreset preset = ThemePreset::Mist;
+        float arrowSize = 0.0f;
+        float arrowOpacity = 0.0f;
+        float glowStrength = 0.0f;
+        float dpiScale = 0.0f;
+        float clickScale = 0.0f;
+        float arrowAngle = 0.0f;
+        int w = 0;
+        int h = 0;
+        float relHeadX = 0.0f;
+        float relHeadY = 0.0f;
+        std::string customColorHex;
+        std::string customAccentHex;
+        std::string customTrailHex;
+    } staticCache_;
 };
 
 } // namespace fc

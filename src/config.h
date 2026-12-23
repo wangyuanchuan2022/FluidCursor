@@ -34,6 +34,11 @@ enum class TrailStyle : int {
     Fluid   = 4    // Iridescent fluid-vortex ribbon with analytical swirl shimmer
 };
 
+enum class MorphAnimStyle : int {
+    Grow = 0,      // Default: keep current cursor orientation and grow/retract smoothly along its shape
+    Spin = 1       // Classic: align to travel direction and spin back along curved arc
+};
+
 struct ColorRGBA {
     float r = 1.0f;
     float g = 1.0f;
@@ -55,6 +60,7 @@ struct AppConfig {
     ThemePreset preset = ThemePreset::Mist;
     CursorStyle cursorStyle = CursorStyle::Skydive;
     TrailStyle trailStyle = TrailStyle::Comet;
+    MorphAnimStyle morphAnimation = MorphAnimStyle::Grow;
 
     // Geometry in logical DIPs (automatically scaled by monitor DPI)
     float arrowSize = 22.0f;        // Overall cursor size in DIPs
@@ -68,8 +74,8 @@ struct AppConfig {
     float morphStartSpeed = 240.0f; // Below this: crisp cursor with zero trail
     float morphFullSpeed = 1050.0f; // Above this: fully morphed into fluid trail
     bool slashEffect = true;  // Fine blade core and directional flare during fast swipes
-    float morphInMs = 60.0f;        // Fluid centroid melt into trail on swipe
-    float morphOutMs = 120.0f;      // Smooth, natural bloom back on stop
+    float morphInMs = 75.0f;        // Smooth shape-aligned melt into trail on swipe
+    float morphOutMs = 135.0f;      // Smooth, natural bloom/grow back on stop
 
     // Behavior & performance toggles
     bool hideSystemArrow = true;
@@ -79,6 +85,9 @@ struct AppConfig {
     bool physicsMotionBlur = false;   // Frame-displacement physical shutter motion blur trail mode
     bool shakeToLocate = false;       // macOS-style shake cursor rapidly to enlarge & locate
     bool excludeFromCapture = false;  // Hide overlay cursor from screenshots / screen capture (WDA_EXCLUDEFROMCAPTURE)
+    bool hardwareCursorMode = false;  // Synthesize 32bpp ARGB hardware cursors for physical 0ms pointer latency
+    bool autoHardwareCursorInRemote = true; // Automatically enable 0ms hardware cursor mode during Parsec / RDP remote sessions
+    float remoteCursorScale = 0.55f;  // Scale multiplier [0.20..2.50] for all 0ms hardware cursor modes (decoupled from host DPI)
     bool enableHotkeys = true;        // Register global hotkeys (disable to avoid colliding with other apps)
     std::string toggleHotkey = "Ctrl+Alt+M";
     std::string settingsHotkey = "Ctrl+Alt+S";
@@ -113,6 +122,7 @@ public:
     void SetPreset(ThemePreset preset);
     void SetCursorStyle(CursorStyle style);
     void SetTrailStyle(TrailStyle style);
+    void SetMorphAnimation(MorphAnimStyle style);
     void SetAutoHideDelaySec(float sec);
     void UpdateConfig(const AppConfig& cfg, bool saveToDisk);
     void ResetToDefaults();
@@ -142,5 +152,9 @@ CursorStyle ParseCursorStyleKey(const std::string& key);
 const wchar_t* TrailStyleDisplayName(TrailStyle style);
 std::string TrailStyleKeyName(TrailStyle style);
 TrailStyle ParseTrailStyleKey(const std::string& key);
+
+const wchar_t* MorphAnimStyleDisplayName(MorphAnimStyle style);
+std::string MorphAnimStyleKeyName(MorphAnimStyle style);
+MorphAnimStyle ParseMorphAnimStyleKey(const std::string& key);
 
 } // namespace fc

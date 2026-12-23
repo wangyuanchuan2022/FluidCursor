@@ -26,6 +26,7 @@ $sources = @(
     "src\config.cpp",
     "src\cursor_guard.cpp",
     "src\motion_engine.cpp",
+    "src\sdf_rasterizer.cpp",
     "src\d3d_renderer.cpp",
     "src\settings_ui.cpp",
     "src\tray_ui.cpp",
@@ -33,8 +34,26 @@ $sources = @(
 )
 
 $outExe = Join-Path $BuildDir "FluidCursor.exe"
-$optFlags = if ($DebugBuild) { "/Od /Zi /D_DEBUG /MDd" } else { "/O2 /GL /DNDEBUG /MT" }
-$linkFlags = if ($DebugBuild) { "/DEBUG /SUBSYSTEM:WINDOWS" } else { "/LTCG /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS" }
+# Keep global /fp:precise so config.cpp std::isfinite & VBlank timing retain strict IEEE-754 guarantees.
+$optFlags = if ($DebugBuild) { "/Od /Zi /D_DEBUG /MDd" } else { "/O2 /GL /Gw /GF /DNDEBUG /MT" }
+$delayLoadDlls = @(
+    "gdiplus.dll",
+    "comctl32.dll",
+    "comdlg32.dll",
+    "winhttp.dll",
+    "magnification.dll",
+    "dwmapi.dll",
+    "winmm.dll",
+    "api-ms-win-shcore-scaling-l1-1-1.dll",
+    "shell32.dll",
+    "ole32.dll"
+)
+$delayLoadFlags = ($delayLoadDlls | ForEach-Object { "/DELAYLOAD:$_" }) -join " "
+$linkFlags = if ($DebugBuild) {
+    "/DEBUG /SUBSYSTEM:WINDOWS $delayLoadFlags"
+} else {
+    "/LTCG /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS $delayLoadFlags"
+}
 
 $libs = @(
     "user32.lib",
@@ -43,10 +62,6 @@ $libs = @(
     "ole32.lib",
     "advapi32.lib",
     "dwmapi.lib",
-    "d3d11.lib",
-    "dxgi.lib",
-    "dcomp.lib",
-    "d3dcompiler.lib",
     "winmm.lib",
     "windowscodecs.lib",
     "shcore.lib",
@@ -54,7 +69,8 @@ $libs = @(
     "comdlg32.lib",
     "magnification.lib",
     "winhttp.lib",
-    "gdiplus.lib"
+    "gdiplus.lib",
+    "delayimp.lib"
 ) -join " "
 
 $clCmd = "cl.exe /nologo /std:c++20 /EHsc /W4 /WX- /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN $optFlags /Fo`"build\\`" /Fe`"build\FluidCursor.exe`" $($sources -join ' ') /link $linkFlags $libs"
@@ -67,7 +83,7 @@ if errorlevel 1 exit /b 1
 $clCmd
 "@ | Set-Content -Path $batFile -Encoding ASCII
 
-Write-Host "Building FluidCursor (C++20 / D3D11 / DirectComposition)..." -ForegroundColor Cyan
+Write-Host "Building FluidCursor (C++20 / Pure CPU Tile-Culled SDF + UpdateLayeredWindow)..." -ForegroundColor Cyan
 Push-Location $ProjectRoot
 try {
     & cmd.exe /c "build\run_build.bat"

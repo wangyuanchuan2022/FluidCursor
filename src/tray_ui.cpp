@@ -241,6 +241,13 @@ void TrayUI::ShowContextMenu(
                 CMD_TRAIL_FLUID, L"流体虹彩涡流");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(trailMenu), L"拖尾样式");
 
+    HMENU morphMenu = CreatePopupMenu();
+    AppendMenuW(morphMenu, MF_STRING | (cfg.morphAnimation == MorphAnimStyle::Grow ? MF_CHECKED : 0),
+                CMD_MORPH_GROW, L"顺势收展（保持形状，默认）");
+    AppendMenuW(morphMenu, MF_STRING | (cfg.morphAnimation == MorphAnimStyle::Spin ? MF_CHECKED : 0),
+                CMD_MORPH_SPIN, L"弧线旋正（经典旋转）");
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(morphMenu), L"变形动画");
+
     HMENU hideMenu = CreatePopupMenu();
     bool ahOff = (cfg.autoHideDelaySec < 0.5f);
     bool ah2   = (cfg.autoHideDelaySec >= 0.5f && cfg.autoHideDelaySec < 3.5f);
@@ -263,6 +270,10 @@ void TrayUI::ShowContextMenu(
 
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
+    AppendMenuW(menu, MF_STRING | (cfg.hardwareCursorMode ? MF_CHECKED : 0),
+                CMD_TOGGLE_HARDWARE_CURSOR, L"全程 0 延迟硬件指针（仅拖尾）");
+    AppendMenuW(menu, MF_STRING | (cfg.autoHardwareCursorInRemote ? MF_CHECKED : 0),
+                CMD_TOGGLE_AUTO_REMOTE_HW, L"远程自动 0 延迟（Parsec/RDP）");
     AppendMenuW(menu, MF_STRING | (cfg.physicsMotionBlur ? MF_CHECKED : 0),
                 CMD_TOGGLE_PHYSICS_BLUR, L"物理运动模糊拖尾（按帧位移）");
     AppendMenuW(menu, MF_STRING | (cfg.shakeToLocate ? MF_CHECKED : 0),

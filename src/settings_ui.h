@@ -78,13 +78,15 @@ private:
     // Control handles
     HWND chkEnabled_ = nullptr;
 
-    // Owner-drawn graphical preview buttons (no dropdowns, no text labels!)
+    // Owner-drawn graphical preview buttons (no dropdowns!)
     static constexpr size_t kThemeCount = 6;
     static constexpr size_t kCursorStyleCount = 4;
     static constexpr size_t kTrailStyleCount = 5;
+    static constexpr size_t kMorphAnimCount = 2;
     std::array<HWND, kThemeCount> btnThemeTiles_{};
     std::array<HWND, kCursorStyleCount> btnCursorTiles_{};
     std::array<HWND, kTrailStyleCount> btnTrailTiles_{};
+    std::array<HWND, kMorphAnimCount> btnMorphTiles_{};
 
     struct EffectControl {
         HWND check;
@@ -109,15 +111,18 @@ private:
     SliderRow sldMorphOut_{};
     SliderRow sldAutoHide_{};
     SliderRow sldTrailNodes_{};
+    SliderRow sldRemoteScale_{};
 
     HWND chkPhysicsBlur_ = nullptr;
     HWND chkShakeLocate_ = nullptr;
     HWND chkExcludeCapture_ = nullptr;
     HWND chkClickPulse_ = nullptr;
+    HWND chkHardwareCursor_ = nullptr;
     HWND chkFullscreen_ = nullptr;
     HWND chkEnableHotkeys_ = nullptr;
     HWND chkAutoStart_ = nullptr;
     HWND chkHideTray_ = nullptr;
+    HWND chkAutoRemoteHw_ = nullptr;
     HWND btnUIAccess_ = nullptr;
 };
 
